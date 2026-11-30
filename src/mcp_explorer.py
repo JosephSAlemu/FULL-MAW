@@ -229,6 +229,35 @@ def write_file(path: str, content: str) -> str:
 
 
 @tool
+def edit_file(path: str, old_string: str, new_string: str,
+              replace_all: bool = False) -> str:
+    """Change part of a file you already wrote. Use this to FIX a file.
+
+    write_file replaces the whole file, so correcting one line with it means
+    regenerating every line you are not changing. Use write_file to CREATE a
+    file and edit_file for every change after that.
+
+    `old_string` must match the file exactly -- indentation included -- and
+    must appear only once, or the edit is refused rather than guessed at.
+    Extend it with a neighbouring line until it is unique. An empty
+    new_string deletes the matched text.
+
+    Python files are parsed after the edit, so a change that breaks the syntax
+    is rejected and nothing reaches disk.
+
+    Args:
+        path: file to edit, e.g. "workflow.py"
+        old_string: exact text to replace, unique within the file
+        new_string: text to put in its place
+        replace_all: replace every occurrence instead of requiring one
+    """
+    return _call_mcp_tool("edit_file", {
+        "path": path, "old_string": old_string,
+        "new_string": new_string, "replace_all": replace_all,
+    })
+
+
+@tool
 def run_workflow(filename: str = "workflow.py", args: Optional[list] = None,
                  ranks: int = 0, timeout: int = 7200) -> str:
     """Run the workflow file. This is the only tool that executes anything.
@@ -636,7 +665,7 @@ _COMMON_TOOLS = [
     check_package, install_package,
     list_files, read_file,
     get_status,
-    write_file, run_workflow,
+    write_file, edit_file, run_workflow,
 ]
 
 def _adios_only_tools() -> list:

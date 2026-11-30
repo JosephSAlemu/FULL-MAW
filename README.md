@@ -59,8 +59,8 @@ on a second pass.
 Selected with `--engine`. Every server inherits the same tool surface from
 `src/servers/server.py`:
 
-`write_file` · `read_file` · `list_files` · `check_package` · `install_package`
-· `get_status` · `get_resources` · `run_workflow` · `cleanup`
+`write_file` · `edit_file` · `read_file` · `list_files` · `check_package`
+· `install_package` · `get_status` · `get_resources` · `run_workflow` · `cleanup`
 
 Execution is **generated-file only**: no tool takes a code string or a command
 string and runs it. Each engine adds the tools it alone needs, and the explorer

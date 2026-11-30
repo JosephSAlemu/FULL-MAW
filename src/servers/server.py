@@ -155,7 +155,7 @@ class Server(ABC):
         self.register_tools()
 
     def _register_common_tools(self) -> None:
-        """Bind the eight shared tools, plus cleanup, to this server's MCP app.
+        """Bind the nine shared tools, plus cleanup, to this server's MCP app.
 
         Bound methods are registered rather than module-level functions, so each
         tool closes over `self` and a subclass inherits all of them without
@@ -164,6 +164,7 @@ class Server(ABC):
         """
         for method in (
             self.write_file,
+            self.edit_file,
             self.read_file,
             self.list_files,
             self.check_package,
@@ -341,6 +342,122 @@ class Server(ABC):
             result["next"] = (
                 f"Call run_workflow(filename='{os.path.relpath(full, self.work_dir)}') "
                 f"when every file it needs has been written."
+            )
+        return self._json(result)
+
+    def edit_file(self, path: str, old_string: str, new_string: str,
+                  replace_all: bool = False) -> str:
+        """Change part of a file you have already written, without resending it.
+
+        This is how you FIX a file. write_file replaces the whole thing, so a
+        one-line correction costs a full regeneration of every line you are not
+        changing -- the single largest avoidable cost in a run. Read the error,
+        then edit the lines it names.
+
+        `old_string` must appear EXACTLY ONCE, byte for byte, including
+        indentation. If it appears more than once the edit is refused rather
+        than guessed at: extend it with a surrounding line until it is unique,
+        or pass replace_all=True when every occurrence really should change.
+
+        /app/ aliases are resolved in both strings before matching, so an
+        old_string copied from what you wrote still matches what is on disk.
+
+        Python files are parsed AFTER the edit is applied and a syntax error is
+        rejected, so a broken file never reaches disk -- the same guarantee
+        write_file gives.
+
+        Args:
+            path: file to edit, relative to the work directory
+            old_string: exact text to replace
+            new_string: text to put in its place (empty string deletes it)
+            replace_all: replace every occurrence instead of requiring one
+
+        Returns:
+            JSON with status, path, replacements, bytes, lines, and any warnings
+        """
+        try:
+            full = self._resolve_write_path(path)
+        except ValueError as e:
+            return self._json({"status": "rejected", "error": str(e)})
+
+        if not os.path.isfile(full):
+            return self._json({
+                "status": "rejected",
+                "path": full,
+                "error": "no such file",
+                "hint": "edit_file changes an existing file; use write_file to create one.",
+            })
+
+        old = self.resolve_aliases(old_string)
+        new = self.resolve_aliases(new_string)
+
+        if not old:
+            return self._json({
+                "status": "rejected",
+                "path": full,
+                "error": "old_string is empty",
+                "hint": "Use write_file to create a file.",
+            })
+        if old == new:
+            return self._json({
+                "status": "rejected",
+                "path": full,
+                "error": "old_string and new_string are identical",
+            })
+
+        with open(full) as f:
+            before = f.read()
+
+        count = before.count(old)
+        if count == 0:
+            return self._json({
+                "status": "rejected",
+                "path": full,
+                "error": "old_string not found",
+                "hint": ("Read the file back and copy the text exactly, including "
+                         "indentation. Whitespace and line breaks must match."),
+            })
+        if count > 1 and not replace_all:
+            return self._json({
+                "status": "rejected",
+                "path": full,
+                "error": f"old_string appears {count} times; it must be unique",
+                "hint": ("Extend old_string with a neighbouring line until only one "
+                         "match remains, or pass replace_all=True."),
+            })
+
+        after = before.replace(old, new)
+        warnings: list[str] = []
+
+        if full.endswith(".py"):
+            try:
+                ast.parse(after)
+            except SyntaxError as e:
+                return self._json({
+                    "status": "rejected",
+                    "path": full,
+                    "error": f"SyntaxError on line {e.lineno} after the edit: {e.msg}",
+                    "hint": "Nothing was written. Fix the replacement and call edit_file again.",
+                })
+            warnings = self.workflow_notes(after)
+
+        with open(full, "w") as f:
+            f.write(after)
+
+        result = {
+            "status": "edited",
+            "engine": self.ENGINE,
+            "path": full,
+            "replacements": count if replace_all else 1,
+            "bytes": len(after.encode()),
+            "lines": len(after.splitlines()),
+        }
+        if warnings:
+            result["warnings"] = warnings
+        if full.endswith(".py"):
+            result["next"] = (
+                f"Call run_workflow(filename='{os.path.relpath(full, self.work_dir)}') "
+                f"to run the edited file."
             )
         return self._json(result)
 
