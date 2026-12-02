@@ -19,12 +19,13 @@ The Explorer writes its own events to `<run>_explorer_trace.jsonl` on the
 shared filesystem precisely so they are not lost. This script folds that file
 into trace.json and recomputes the summary.
 
-Ordering note: `elapsed_s` is measured from each process's own start, so the
-Explorer's values are not comparable to the launching process's and sorting by
-them would interleave the two traces wrongly. Events are ordered by their
-absolute `timestamp` instead, and each merged event keeps its original
-`elapsed_s` with a `source` marker added so it is clear which clock it came
-from.
+Clock note: the Explorer measures `elapsed_s` from its own process start, so
+its raw values run on a different clock from the launching process's -- events
+from the two interleave out of order, and the gap between one of each measures
+nothing. Merged events are therefore ordered by absolute `timestamp` AND have
+`elapsed_s` recomputed against the run's own start, so the whole file reads on
+one clock. The side-car's original value is kept as `elapsed_s_source`, and a
+`source` marker says which process logged the event.
 
 Usage:
     python merge_explorer_trace.py runs/20261014_154823_trace.json
@@ -37,6 +38,7 @@ import glob
 import json
 import os
 import sys
+from datetime import datetime
 
 
 def _sidecar_for(trace_path: str) -> str:
@@ -116,6 +118,32 @@ def _summarize(events: list) -> dict:
     }
 
 
+def _rebase(events: list, origin_iso: str) -> int:
+    """Put `events` on the run's clock, from their absolute timestamps.
+
+    Returns how many were rebased. An event with no parseable timestamp keeps
+    whatever it had: a wrong-clock number is still better than none, and the
+    `source` marker says which process it came from.
+    """
+    if not origin_iso:
+        return 0
+    try:
+        origin = datetime.fromisoformat(origin_iso)
+    except (TypeError, ValueError):
+        return 0
+    done = 0
+    for e in events:
+        try:
+            ts = datetime.fromisoformat(e["timestamp"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if "elapsed_s" in e and "elapsed_s_source" not in e:
+            e["elapsed_s_source"] = e["elapsed_s"]
+        e["elapsed_s"] = round((ts - origin).total_seconds(), 2)
+        done += 1
+    return done
+
+
 def merge_into_tracer(tracer, trace_path: str, jsonl_path: str = "") -> int:
     """Fold the side-car into a live TraceLogger, before it saves.
 
@@ -145,8 +173,11 @@ def merge_into_tracer(tracer, trace_path: str, jsonl_path: str = "") -> int:
             tracer.events.append(event)
             added += 1
 
-        # Absolute timestamps, not elapsed_s: the two processes measure elapsed_s
-        # from their own starts, so sorting by it would interleave them wrongly.
+        # Both, not just the sort: ordering by timestamp fixes the sequence,
+        # rebasing fixes the numbers -- without it every gap spanning the two
+        # processes is wrong by the offset between their starts.
+        _rebase([e for e in tracer.events if e.get("source") == "explorer_sidecar"],
+                getattr(tracer.run_metadata, "start_time", "") or "")
         tracer.events.sort(key=lambda e: e.get("timestamp") or "")
         return added
     except Exception as e:  # noqa: BLE001 - bookkeeping must not end a good run
@@ -177,7 +208,10 @@ def merge(trace_path: str, jsonl_path: str = "", write: bool = True) -> dict:
         added.append(e)
 
     merged = existing + added
-    # Absolute timestamps, not elapsed_s -- see the module docstring.
+    # See the module docstring: order by timestamp, and rebase the side-car's
+    # elapsed_s so the merged file reads on one clock.
+    _rebase([e for e in merged if e.get("source") == "explorer_sidecar"],
+            (payload.get("run_metadata") or {}).get("start_time", ""))
     merged.sort(key=lambda e: e.get("timestamp") or "")
 
     payload["trace"] = merged

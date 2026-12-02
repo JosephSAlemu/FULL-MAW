@@ -90,6 +90,11 @@ class TraceLogger:
         self.start_time: float = time.time()
         self._agent_starts: dict[str, float] = {}
         self.run_metadata: Optional[RunMetadata] = None
+        # The graph's own window, marked by the entrypoint around the agent
+        # run itself. total_duration_s also covers process setup and the
+        # end-of-run human prompt, neither of which is work the agents did.
+        self._workflow_start: Optional[float] = None
+        self._workflow_end: Optional[float] = None
 
     def _elapsed(self) -> float:
         return round(time.time() - self.start_time, 2)
@@ -104,6 +109,34 @@ class TraceLogger:
         kwargs.setdefault("start_time", self._now())
         kwargs.setdefault("code_commit", _git_commit())
         self.run_metadata = RunMetadata(**kwargs)
+
+    def mark_workflow_start(self):
+        """Open the comparable window: the agents are about to run.
+
+        Everything before this is setup -- the Academy manager and exchange,
+        the parsl DFK and its qsub, the agent launches -- and none of it is
+        work a run's cost or speed should be judged on.
+        """
+        self._workflow_start = time.time()
+        if self.run_metadata is not None:
+            self.run_metadata.workflow_start_time = self._now()
+
+    def mark_workflow_end(self):
+        """Close it: the graph has returned, before the verification prompt.
+
+        The prompt that follows waits on a human, so any time past this point
+        measures how fast someone answered, not how fast the system ran.
+        """
+        self._workflow_end = time.time()
+        if self.run_metadata is not None:
+            self.run_metadata.workflow_end_time = self._now()
+
+    def _workflow_elapsed(self) -> Optional[float]:
+        """Seconds the agents ran, or None when the marks were never set."""
+        if self._workflow_start is None:
+            return None
+        end = self._workflow_end if self._workflow_end is not None else time.time()
+        return round(end - self._workflow_start, 2)
 
     def finalize_run(self, final_status: str):
         """Record end-of-run status. Call exactly once, on success or failure."""
@@ -263,9 +296,23 @@ class TraceLogger:
                     tokens_by_agent.get(event["agent"], 0) + event.get("total_tokens", 0)
                 )
 
+        # setup_s and post_run_s are the two stretches total_duration_s holds
+        # that workflow_duration_s does not, reported so the difference is
+        # visible rather than merely excluded.
+        _wf = self._workflow_elapsed()
+        _setup = (round(self._workflow_start - self.start_time, 2)
+                  if self._workflow_start is not None else None)
+        _post = (round(time.time() - self._workflow_end, 2)
+                 if self._workflow_end is not None else None)
+
         return {
             "total_events": len(self.events),
             "total_duration_s": self._elapsed(),
+            # The figure to compare against another run: setup and the human
+            # prompt are excluded, so it is the agents' own time alone.
+            "workflow_duration_s": _wf,
+            "setup_s": _setup,
+            "post_run_s": _post,
             "agents_involved": sorted(agents_seen),
             "tool_calls": tool_calls,
             "tool_successes": tool_successes,
@@ -324,6 +371,8 @@ class TraceLogger:
         self.start_time = time.time()
         self._agent_starts = {}
         self.run_metadata = None
+        self._workflow_start = None
+        self._workflow_end = None
 
 
 def extract_usage(response: Any) -> Optional[dict]:
