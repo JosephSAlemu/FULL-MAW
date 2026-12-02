@@ -21,24 +21,12 @@ import sys
 
 from .trace_schema import RunMetadata
 
-# Lives outside the repo: committing MCP_Approach should never drag run output
-# along, and the eventual Artifact ("single") approach will archive alongside
-# it under a sibling folder so the two never collide.
-# MAW_ARCHIVE_ROOT, not a literal. The old default named one project
-# directory on one cluster; anywhere else it is a path makedirs happily creates
-# in the wrong place, or cannot create at all -- and archive_run never raises,
-# so the failure is one warning on stderr at the very end of a run.
-#
-# Unset means archiving is OFF, which is the right default for a machine that
-# has no shared project directory: a run that is not archived is better than a
-# run archived into someone's home directory by accident.
+# Outside the repo, and from MAW_ARCHIVE_ROOT rather than a literal: unset means
+# archiving is OFF, better than archiving into the wrong place silently.
 ARCHIVE_ROOT = os.environ.get("MAW_ARCHIVE_ROOT", "")
 
-# PROJECT_DIR, not __file__. This module lives in src/tracing/ now, so
-# __file__-relative would make _WORK_DIR src/tracing/work/run0 -- a directory
-# that does not exist. shutil.copytree on a missing source raises, archive_run
-# catches everything, and the run would be archived WITHOUT its outputs and
-# with only a warning to say so.
+# PROJECT_DIR, not __file__: from src/tracing/ that would give
+# src/tracing/work/run0, and the run would archive without its outputs.
 try:
     from common.consts import PROJECT_DIR as _REPO_ROOT
 except ImportError:
@@ -47,12 +35,8 @@ except ImportError:
 _WORK_DIR = os.environ.get("MAW_WORK_DIR",
                            os.path.join(_REPO_ROOT, "work", "run0"))
 
-# Engine bookkeeping, not run output: Parsl's run_dir and block logs, the
-# per-launch stdout/stderr temp files, COMPSs's generated project/resources
-# XML. Kept out of the archive because it is most of the tree -- 90% of the
-# files in the sample cosmology run -- and copying it to the archive root on
-# GPFS is the last thing a run does before it finishes. Mirrors _SCRATCH_DIRS
-# in mcp_explorer.py, which prunes the same names from the artifact manifest.
+# Engine bookkeeping, not run output, and ~90% of the files: kept out of the
+# archive. Mirrors _SCRATCH_DIRS in mcp_explorer.py.
 _SCRATCH_DIRS = (".parsl", "runinfo", "_task_scripts", "__pycache__", "_compss_config")
 
 

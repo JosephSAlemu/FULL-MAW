@@ -42,11 +42,8 @@ from .trace_schema import (
     RunMetadata, TraceFile,
 )
 
-# PROJECT_DIR, not __file__. This module now lives in src/tracing/, so
-# "the directory holding this file" is two levels below the checkout -- and
-# src/common/consts.py's own header already names this file's old _REPO_ROOT as one
-# of the duplicates it exists to replace. MAW_PROJECT_DIR overrides it there,
-# which is the case a literal was ever for.
+# PROJECT_DIR, not __file__: from src/tracing/ that resolves two levels below
+# the checkout, and consts.py exists to hold this in one place.
 try:
     from common.consts import PROJECT_DIR as _REPO_ROOT
 except ImportError:  # importable standalone, e.g. by a one-off script
