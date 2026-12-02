@@ -19,24 +19,16 @@ LCRC, Argonne, cluster, or HPC explicitly.
 
 ## Execution Model
 
-MAW runs as a Python process on an LCRC login or compute node. The MCP server
+MAW runs as a Python process on LCRC. The MCP server
 executes tasks using the local Python venv on that node. When running inside a
 PBS job, MPI tasks use a launcher to spread work across allocated ranks.
 
 ```
-LCRC compute node (inside an allocation)
+LCRC node 
 └── agent process (LangGraph, in project venv)
     └── MCP server subprocess
         └── tasks run in venv
             └── MPI tasks launched via: mpirun -n <ranks> <executable>
-```
-
-Activate the Spack environment before running — it puts the venv on `PATH` and
-sets the compiler, `JAVA_HOME` and the non-MPI library paths:
-
-```bash
-spack env activate <repo>
-python academy_agents.py --env hpc --paper 1 --goal "..."
 ```
 
 ---
@@ -53,11 +45,8 @@ MPI arrives one way only — **a module, loaded by the task that needs it**:
 | Case | What provides MPI |
 |---|---|
 | The domain skill names a module | that module, e.g. `module load lammps` brings its own MPI and compiler |
-| The domain skill names none | the cluster's default MPI module |
+| The domain skill names none | `module load ` |
 
-A module that provides a tool usually provides the MPI that tool was built
-against, and says so when it loads. Read the load message: it names the compiler
-and MPI versions it requires, and warns that it will unload others.
 
 ### Loading it
 
@@ -76,23 +65,6 @@ whatever that shell had, with no warning beyond its own load message.
 In a generated workflow file this means the `module load` is part of the command
 the engine runs — see the engine skill for the construct.
 
-### Python bindings for MPI
-
-If the ranks run a Python program, its MPI bindings must come from the **same**
-MPI as the library it drives. That is straightforward here: load the module
-first, then `pip install` the bindings. pip compiles them against whatever
-`mpicc` resolves to, which after `module load` is that module's MPI.
-
-So `mpi4py` in `requirements.txt` is correct and expected whenever a task's ranks
-are Python. It is only wrong if it was installed *before* the module was loaded,
-against a different MPI — in which case reinstall it rather than working around
-it:
-
-```bash
-module load <module>
-which mpicc                 # confirm it is the module's
-pip install --no-binary mpi4py --force-reinstall mpi4py
-```
 
 `--no-binary` matters: a prebuilt wheel was compiled elsewhere and cannot adapt
 to the loaded module.
@@ -202,13 +174,6 @@ take produces N independent one-rank jobs that overwrite each other's output and
 exit 0 — the exit code says nothing. Most MPI programs report their task count
 and decomposition in their log; read it.
 
----
-
-## Parsl Config
-
-For Parsl config, load the `systems/parsl` skill — the config shapes for one node
-or many, where per-app logs land, and how concurrent launchers divide an
-allocation are documented there.
 
 ---
 
@@ -229,8 +194,7 @@ written outside the working directory is refused.
 ### The working directory
 
 **Every command runs from `/app/work/run0/`, and every file it writes goes
-there.** That directory is the one the run owns: the MCP server confines writes
-to it, and it is what gets archived as the run's output.
+there.** However there may be subdirectories in `/app/work/run0/` where the work happens.
 
 This matters most for a program that writes its output **relative to the
 directory it was started in**. Such a program must be launched from
@@ -268,11 +232,6 @@ pip install -r requirements.txt
 
 Then activate it in your job script before launching MAW.
 
-Anything that compiles against MPI — `mpi4py`, a package with MPI-linked
-extensions — must be pip-installed **after** the relevant module is loaded, so
-the compiler it finds is that module's. Installing first and loading later gives
-bindings built against something else.
-
 ---
 
 ## Compute Node Notes
@@ -292,7 +251,15 @@ bindings built against something else.
   failure there if it helps; run the work inside an allocation.
 
 ---
+# Scaling the run
 
+When the goal requests an entire workflow in parallel or multiple simulations (and not just a portion of a workflow in parallel), every instance of the workflow should be in `/app/work/run0/instance_#/` where # denotes the number of workflows starting from 0.
+
+The goal may request modified versions of the input files for each simulation which should be put in the `instance_#/` directories for the differing parallel workflows.
+
+If the user doesn't request any modifications, simply duplicate all the input files as is to all `instance_#/` directories.
+
+---
 ## Stack Rules
 
 - All Python packages installed via pip into the project venv. That includes
