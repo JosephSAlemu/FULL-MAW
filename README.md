@@ -268,8 +268,8 @@ python academy_agents.py --combination d --env local \
 | `--goal` | *(prompted)* | free text | The workflow to reproduce |
 | `--condition` | `B` | `A` no skills · `B` full · `C` single-agent | Ablation condition |
 | `--trial` | `1` | int | Distinguishes repeated runs of the same configuration |
-| `--nodes` | `0` | int | `--env multi-node` only. Nodes the explorer's MPI application runs across; the allocation is exactly this wide. Omitted (or `0`) means one node, i.e. `select=1` |
-| `--ranks` | `0` | int | `--env multi-node` only. MPI ranks per node — sets both `mpiprocs` and `ncpus`. Omitted (or `0`) leaves `mpiprocs` off the chunk, so the block is `select=<nodes>:ncpus=1` and PBS lists one rank per node |
+| `--nodes` | `0` | int | `--env multi-node` only. Sets `select=` and nothing else. Nodes the explorer's MPI application runs across; the allocation is exactly this wide. Omitted (or `0`) means one node, `select=1` |
+| `--ranks` | `0` | int | `--env multi-node` only. Sets `mpiprocs=` and nothing else. MPI ranks per node. Omitted (or `0`) leaves `mpiprocs` off the chunk, and PBS lists one rank per node |
 
 ### The three environments
 
@@ -292,19 +292,27 @@ python academy_agents.py --env hpc --engine parsl --combination b --paper 1 \
 
 **`--env multi-node`** — from a login node. The orchestrator, planner and
 installer stay in this process; the **explorer** runs on the first node of a
-PBS job this script submits. Both `--nodes` and `--ranks` are optional, and the
-chunk the job asks for follows whichever was given:
+PBS job this script submits. `--nodes` sets `select=`, `--ranks` sets
+`mpiprocs=`, and **`ncpus` is never set from here** — `cpus_per_node` is not
+passed to the provider in any combination, so the `ncpus` in the chunk is
+whatever parsl's own default puts there. Both flags are optional:
 
 | flags | chunk | shape the explorer gets |
 |---|---|---|
-| *(neither)* | `select=1:ncpus=1` | 1 node, 1 rank |
-| `--nodes N` | `select=N:ncpus=1` | N nodes, 1 rank each |
-| `--nodes N --ranks R` | `select=N:ncpus=R:mpiprocs=R` | N nodes, R ranks each |
-| `--ranks R` | `select=1:ncpus=R:mpiprocs=R` | 1 node, R ranks |
+| *(neither)* | `select=1` | 1 node, 1 rank |
+| `--nodes N` | `select=N` | N nodes, 1 rank each |
+| `--nodes N --ranks R` | `select=N:mpiprocs=R` | N nodes, R ranks each |
+| `--ranks R` | `select=1:mpiprocs=R` | 1 node, R ranks |
+
+(parsl's template emits `ncpus` unconditionally, so each of those lines also
+carries the provider's default `ncpus`.)
 
 An unspecified `--nodes` is a one-node allocation, never `select=0` (PBS
 rejects that). An unspecified `--ranks` leaves `mpiprocs` off the chunk, which
-is PBS's own default of one node-list line and one core per node.
+is PBS's own default of one node-list line per node. Since `--ranks` moves no
+core count, `R` ranks per node share whatever `ncpus` the chunk ended up
+with — on a node-exclusive cluster the job owns the node regardless, but
+where per-job cpusets are enforced this is worth a look.
 The allocation is exactly `--nodes` wide, so `get_resources` reports the same
 shape the agent was told. The explorer's output goes to
 `runs/<run_id>_explorer.log` on the shared filesystem and is tailed into this

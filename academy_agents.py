@@ -52,26 +52,30 @@ submits to.
 
 What the multi-node block asks PBS for
 --------------------------------------
-Both --nodes and --ranks are optional, and what the block asks for follows
-whichever of them was given:
+Each flag moves exactly one number and nothing else. --nodes sets select,
+--ranks sets mpiprocs, and ncpus is never set from here at all -- it stays at
+whatever PBSProProvider's own cpus_per_node default puts in the template, and
+no code in this file passes that parameter. Both flags are optional:
 
-    neither                 select=1:ncpus=1
-    --nodes N               select=N:ncpus=1
-    --nodes N --ranks R     select=N:ncpus=R:mpiprocs=R
-    --ranks R               select=1:ncpus=R:mpiprocs=R
+    neither                 select=1
+    --nodes N               select=N
+    --nodes N --ranks R     select=N:mpiprocs=R
+    --ranks R               select=1:mpiprocs=R
 
-So an unspecified --nodes is a one-node allocation -- never select=0, which
-PBS rejects -- and an unspecified --ranks leaves mpiprocs off the chunk
-entirely, which gives one node-list line per node and one core per node. That
-is PBS's own default shape: nodes x 1 rank, which is still a usable (if
-narrow) MPI world, and get_resources reports it accurately.
+(each of those lines carries the provider's default ncpus as well, since the
+template emits it unconditionally -- see make_config.)
 
-When --ranks IS given, both of the other numbers come from that one value:
-mpiprocs puts one line per rank slot in the node list, and ncpus reserves a
-core for each of those slots. They are passed through different
-PBSProProvider parameters (cpus_per_node and select_options) because the
-provider's template already emits ncpus; a second one in the same chunk makes
-qsub reject the job outright.
+An unspecified --nodes is a one-node allocation, never select=0, which PBS
+rejects. An unspecified --ranks leaves mpiprocs off the chunk entirely, and
+PBS then writes one node-list line per node: the nodes x 1 shape, which is
+still a usable (if narrow) MPI world and which get_resources reports
+accurately.
+
+mpiprocs goes in through select_options rather than any dedicated parameter
+because the provider has none for it, and it cannot go in with a second ncpus
+of our own: two of the same resource in one chunk makes qsub reject the job
+outright. Note that mpiprocs is the rank-slot count only -- it reserves no
+cores, so R ranks per node share whatever ncpus the chunk ended up with.
 
 The block is exactly --nodes wide -- there is no spare node; see the note
 above make_config.
@@ -99,6 +103,7 @@ Usage:
     # from a login node; submits the Explorer's job itself.
     # --nodes and --ranks are both optional: omitting --nodes asks for one
     # node, omitting --ranks leaves mpiprocs off the chunk (one rank per node).
+    # Neither flag touches ncpus.
     spack env activate .
     python academy_agents.py --paper 1 --combination b --env multi-node \\
         --nodes 2 --ranks 4 --goal "..."
@@ -500,12 +505,12 @@ def user_input():
                              "runs across. The allocation is exactly this wide. "
                              "Omit it for a one-node allocation (select=1)")
     parser.add_argument("--ranks", type=int, default=0,
-                        help="multi-node only: MPI ranks per node (mpiprocs). This is "
-                             "the cap on ranks the agent can place on any one node, so "
-                             "--nodes x --ranks is the rank ceiling for the run. It also "
-                             "sets ncpus, so one core is reserved per rank slot. Omit it "
-                             "and the chunk carries no mpiprocs (select=<nodes>:ncpus=1), "
-                             "which PBS lists as one rank per node")
+                        help="multi-node only: MPI ranks per node. Sets mpiprocs and "
+                             "nothing else -- ncpus is left alone -- so it is the cap on "
+                             "ranks the agent can place on any one node, and --nodes x "
+                             "--ranks is the rank ceiling for the run. Omit it and the "
+                             "chunk carries no mpiprocs, which PBS lists as one rank "
+                             "per node")
     args = parser.parse_args()
 
     if args.list_domains:
@@ -526,7 +531,8 @@ def user_input():
     # block is select=1 -- a qsub for select=0 is rejected by PBS, and there is
     # nothing to submit for zero nodes anyway. An unspecified --ranks stays 0
     # and means "no mpiprocs on the chunk"; make_config and make_state both
-    # read that as the nodes x 1 shape PBS defaults to.
+    # read that as the nodes x 1 shape PBS defaults to. Neither flag is
+    # allowed to influence ncpus, in any combination.
     if args.env == "multi-node" and args.nodes < 1:
         args.nodes = 1
     if args.env == "multi-node" and not os.getenv("PBS_ACCOUNT"):
@@ -687,16 +693,19 @@ def collect_inputs(args) -> UserInput:
 def make_config(nodes: int, ranks: int, run_dir: Path, engine: str = "parsl") -> Config:
     """Build the config: one block, for the Explorer.
 
-    With `ranks >= 1` this renders `select=<nodes>:ncpus=<ranks>:mpiprocs=<ranks>`,
-    i.e. nodes x ranks rank slots with one core reserved per slot. ncpus goes
-    in via cpus_per_node and mpiprocs via select_options -- see the note on the
-    provider below for why they cannot both go in the same place.
+    `nodes` becomes select and `ranks` becomes mpiprocs. Nothing here sets
+    ncpus: `cpus_per_node` is never passed, so the ncpus the template emits is
+    the provider's own default, and changing either flag cannot move it.
 
-    `ranks == 0` means --ranks was not given. Neither parameter is passed then,
-    so the chunk is `select=<nodes>:ncpus=1` -- the provider's own defaults --
-    and PBS lists one rank per node. `nodes` is already at least 1 by the time
-    it gets here (user_input normalises an unspecified --nodes to 1), so the
-    narrowest block this can build is select=1:ncpus=1 and never select=0.
+    With `ranks >= 1` the chunk is `select=<nodes>:mpiprocs=<ranks>`, i.e.
+    nodes x ranks rank slots. mpiprocs rides in on select_options because the
+    provider has no parameter of its own for it.
+
+    `ranks == 0` means --ranks was not given, so select_options is left out too
+    and the chunk is a bare `select=<nodes>`; PBS then lists one rank per node.
+    `nodes` is already at least 1 by the time it gets here (user_input
+    normalises an unspecified --nodes to 1), so the narrowest block this can
+    build is select=1 and never select=0.
 
     The block is exactly --nodes wide; the "+1" earlier versions of this
     docstring described was removed along with the spare node -- see the note
@@ -707,12 +716,12 @@ def make_config(nodes: int, ranks: int, run_dir: Path, engine: str = "parsl") ->
     MCP server writes -- MAW_WORK_DIR is exported to the same path by
     make_worker_init -- so no worker's cwd can affect it.
     """
-    # Only passed when --ranks was given. Left out, the provider defaults
-    # cpus_per_node to 1 and select_options to "", which is exactly the
-    # `select=<nodes>:ncpus=1` chunk wanted for an unspecified --ranks.
+    # mpiprocs, and only mpiprocs. Omitted when --ranks was not given, which
+    # leaves select_options at the provider's default of "" and the chunk bare.
+    # cpus_per_node is deliberately absent in both branches: ncpus is not this
+    # file's to set.
     rank_options = {}
     if ranks >= 1:
-        rank_options["cpus_per_node"] = ranks
         rank_options["select_options"] = f"mpiprocs={ranks}"
 
     return Config(
@@ -931,7 +940,7 @@ async def run_multi_node(inputs, initial_state, run_log_path: str) -> dict:
         )
     else:
         console.print(
-            f"[dim]Explorer allocation: {inputs.nodes} nodes x ncpus=1, no mpiprocs "
+            f"[dim]Explorer allocation: select={inputs.nodes}, no mpiprocs "
             f"(--ranks not given) -> up to {inputs.nodes} ranks, one per node[/dim]"
         )
 
