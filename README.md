@@ -269,7 +269,7 @@ python academy_agents.py --combination d --env local \
 | `--condition` | `B` | `A` no skills · `B` full · `C` single-agent | Ablation condition |
 | `--trial` | `1` | int | Distinguishes repeated runs of the same configuration |
 | `--nodes` | `0` | int | `--env multi-node` only. Sets `select=` and nothing else. Nodes the explorer's MPI application runs across; the allocation is exactly this wide. Omitted (or `0`) means one node, `select=1` |
-| `--ranks` | `0` | int | `--env multi-node` only. Sets `mpiprocs=` and nothing else. MPI ranks per node. Omitted (or `0`) leaves `mpiprocs` off the chunk, and PBS lists one rank per node |
+| `--ranks` | `0` | int | `--env multi-node` only. Sets `mpiprocs=` and nothing else. MPI ranks per node. Omitted (or `0`) leaves `mpiprocs` off the chunk, and PBS lists one rank per node. Does not change `ncpus` — every chunk asks for a whole node |
 
 ### The three environments
 
@@ -293,26 +293,30 @@ python academy_agents.py --env hpc --engine parsl --combination b --paper 1 \
 **`--env multi-node`** — from a login node. The orchestrator, planner and
 installer stay in this process; the **explorer** runs on the first node of a
 PBS job this script submits. `--nodes` sets `select=`, `--ranks` sets
-`mpiprocs=`, and **`ncpus` is never set from here** — `cpus_per_node` is not
-passed to the provider in any combination, so the `ncpus` in the chunk is
-whatever parsl's own default puts there. Both flags are optional:
+`mpiprocs=`, and **neither touches `ncpus`** — that is pinned to
+`CORES_PER_NODE` (128), so every chunk asks for whole nodes. Both flags are
+optional:
 
 | flags | chunk | shape the explorer gets |
 |---|---|---|
-| *(neither)* | `select=1` | 1 node, 1 rank |
-| `--nodes N` | `select=N` | N nodes, 1 rank each |
-| `--nodes N --ranks R` | `select=N:mpiprocs=R` | N nodes, R ranks each |
-| `--ranks R` | `select=1:mpiprocs=R` | 1 node, R ranks |
-
-(parsl's template emits `ncpus` unconditionally, so each of those lines also
-carries the provider's default `ncpus`.)
+| *(neither)* | `select=1:ncpus=128` | 1 node, 1 rank |
+| `--nodes N` | `select=N:ncpus=128` | N nodes, 1 rank each |
+| `--nodes N --ranks R` | `select=N:ncpus=128:mpiprocs=R` | N nodes, R ranks each |
+| `--ranks R` | `select=1:ncpus=128:mpiprocs=R` | 1 node, R ranks |
 
 An unspecified `--nodes` is a one-node allocation, never `select=0` (PBS
 rejects that). An unspecified `--ranks` leaves `mpiprocs` off the chunk, which
-is PBS's own default of one node-list line per node. Since `--ranks` moves no
-core count, `R` ranks per node share whatever `ncpus` the chunk ended up
-with — on a node-exclusive cluster the job owns the node regardless, but
-where per-job cpusets are enforced this is worth a look.
+is PBS's own default of one node-list line per node.
+
+`ncpus` is in there because parsl's PBSPro template emits one unconditionally —
+a chunk without it cannot be submitted through the provider — so the only
+choice is what it says. It says a whole node because
+[Improv allocates 128 cpus per node by default](https://argonne-lcrc.github.io/user-guides/running-jobs-at-lcrc/pbs-pro/)
+and bills a whole node per chunk however few cores are requested: a smaller
+`ncpus` would request *less* than the site default for the same charge, and
+could confine the ranks `mpiprocs` advertises to the cores it named. Change
+`CORES_PER_NODE` in `src/common/consts.py` for a machine with a different node
+size.
 The allocation is exactly `--nodes` wide, so `get_resources` reports the same
 shape the agent was told. The explorer's output goes to
 `runs/<run_id>_explorer.log` on the shared filesystem and is tailed into this

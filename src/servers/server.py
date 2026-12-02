@@ -918,10 +918,10 @@ class Server(ABC):
             "nnodes": nnodes,
             "ntasks": ntasks,
             # Rank slots on each node, i.e. the allocation's mpiprocs. Named
-            # for what it is rather than for cores: nothing in this project
-            # asks for ncpus (the chunk carries only whatever parsl's provider
-            # default emits), so there is no meaningful core count to report
-            # here and nothing should be sized from one.
+            # for what it is rather than for cores: the chunk's ncpus is a
+            # whole node (CORES_PER_NODE) in every run, so it says nothing
+            # about rank layout and nothing should be sized from it. The rank
+            # shape is this number, from the node file.
             "ranks_per_node": max(1, ntasks // max(nnodes, 1)),
             "nodelist": nodelist,
             "launcher": self.mpi_launcher,

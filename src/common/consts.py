@@ -205,9 +205,10 @@ HPC_MODULES = ""
 
 # Removed: DEFAULT_NCPUS. It reserved cores for a Planner/Installer placement
 # mode that no longer exists -- both run in the launching process, on the login
-# node. No code here requests a core count now: the Explorer's allocation asks
-# for nodes (select) and ranks (mpiprocs) only, and the ncpus in the chunk is
-# whatever parsl's own default emits. See CORES_PER_NODE below.
+# node. Nothing reserves cores per agent now: the Explorer's allocation asks
+# for nodes (select) and ranks (mpiprocs) from the command line, and for a
+# whole node's worth of ncpus from CORES_PER_NODE below -- a constant of the
+# machine, not a per-run choice.
 
 
 # PBS walltime for every block. One value, used by both.
@@ -220,16 +221,22 @@ HPC_MODULES = ""
 DEFAULT_WALLTIME = "01:00:00"
 
 # Cores per compute node on this machine (Improv: 2x EPYC 7713, 128 cores).
-# Reference only -- nothing imports it, and nothing sizes an allocation from
-# it. This number is here to answer "how much is on a node".
 #
-# On the ncpus history, since this comment has been wrong in both directions:
-# make_config no longer passes cpus_per_node, so nothing in this project sets
-# ncpus. That is NOT the same as the chunk carrying no ncpus -- PBSProProvider's
-# template emits ncpus unconditionally from its own cpus_per_node default of 1,
-# so the submitted chunk reads select=<nodes>:ncpus=1[:mpiprocs=<ranks>]. To
-# have the chunk ask for whole nodes instead, pass cpus_per_node=CORES_PER_NODE
-# in make_config; to have it ask for nothing at all, parsl's template would have
-# to be overridden. If you change the provider call, fix this comment, the one
-# above DEFAULT_NCPUS and the one in servers/server.py::_detect_resources.
+# make_config imports this as the provider's cpus_per_node, so every chunk the
+# Explorer's block submits asks for a whole node:
+# select=<nodes>:ncpus=128[:mpiprocs=<ranks>]. It is NOT a rank count and
+# nothing should size an MPI launch from it -- ranks come from --ranks
+# (mpiprocs) and, at runtime, from get_resources.
+#
+# Why pinned rather than requested: parsl's PBSPro template emits an ncpus
+# unconditionally, so a chunk without one cannot be submitted at all; the only
+# question is what it says. Improv allocates 128 cpus per node by default and
+# bills a whole node per chunk however few cores are asked for, so a smaller
+# ncpus requests LESS than the site default for the same charge, and can
+# confine the ranks mpiprocs advertises to the cores it named.
+#
+# Change this only for a machine with a different node size. If you change the
+# provider call itself, fix this comment, the one above DEFAULT_NCPUS and the
+# one in servers/server.py::_detect_resources -- all three have been wrong
+# before.
 CORES_PER_NODE = 128
