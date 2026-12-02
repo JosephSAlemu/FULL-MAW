@@ -41,10 +41,7 @@ Repo directory tree -- the repo root is mapped to /app/ at runtime:
 +-- requirements.txt
 +-- .env
 +-- inputs/                            <- EVERY input lives here
-|   +-- data/
-|   |   +-- in.watbox_0, in.watbox_1   <- LAMMPS input scripts
-|   |   +-- data.init                  <- LAMMPS initial atom positions
-|   |   +-- AW.tersoff                 <- LAMMPS force field parameters
+|   +-- data/                          <- Input data
 |   +-- literature/                    <- *.pdf
 |   +-- images/                        <- *.png / *.jpg, optional planning figures
 +-- runs/                              <- per-run logs and traces
