@@ -429,6 +429,19 @@ def user_input():
     return args
 
 
+def _listdir_sorted(path: str) -> list[str]:
+    """Directory entries in the order a person reads them.
+
+    Sorted, because os.listdir returns filesystem order and all three of the
+    menus below are picked from BY NUMBER -- so an unsorted listing makes
+    `--paper 2` mean a different file on another machine, silently, when the
+    menu is never shown. Case-blind, because plain sorted() is ASCII: every
+    capitalised name sorts ahead of every lowercase one, which put
+    MOLECULAR.pdf before eddy-nekrs.pdf.
+    """
+    return sorted(os.listdir(path), key=str.lower)
+
+
 def collect_inputs(args) -> UserInput:
     """Resolve paper / image / data-file / goal selections (interactive fallbacks)."""
 
@@ -442,9 +455,7 @@ def collect_inputs(args) -> UserInput:
     if args.combination == "a" or args.combination == "b":
         pdf_list = []
 
-        # Sorted: os.listdir returns filesystem order, so --paper 2 could mean a
-        # different paper on another machine -- silently, when run non-interactively.
-        pdfs_path = sorted(os.listdir(LITERATURE_PATH))
+        pdfs_path = _listdir_sorted(LITERATURE_PATH)
         if not pdfs_path:
             exception_message("No PDFs found in the inputs/literature/ folder. Add a paper and try again.")
 
@@ -484,7 +495,7 @@ def collect_inputs(args) -> UserInput:
         else:
             images_list = []
 
-            image_dir_entries = os.listdir(IMAGE_PATH)
+            image_dir_entries = _listdir_sorted(IMAGE_PATH)
             if not image_dir_entries:
                 exception_message("No Images found in the inputs/images/ folder. Add an image and try again.")
 
@@ -512,8 +523,8 @@ def collect_inputs(args) -> UserInput:
 
     # __ Data file selection __
     data_dir = DATA_PATH
-    all_data_files = sorted(f for f in os.listdir(DATA_PATH)
-                            if os.path.isfile(os.path.join(data_dir, f))) if os.path.isdir(data_dir) else []
+    all_data_files = [f for f in _listdir_sorted(DATA_PATH)
+                      if os.path.isfile(os.path.join(data_dir, f))] if os.path.isdir(data_dir) else []
 
     if not all_data_files:
         console.print("[yellow]No files found in data/ -- agents will have no input data.[/yellow]")
