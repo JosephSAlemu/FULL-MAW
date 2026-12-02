@@ -117,8 +117,11 @@ names; send the explorer back only if a deliverable is missing with it.
 
 ## Skill requests
 
-On your **first call only**, set `skill_requests`. The domain is fixed by
-`--domain` and its skill is already in your context, so `use_cases/*` entries are
-filtered out. Only this run's engine skill is available, e.g.
-`["systems/parsl"]`; the engine is named in your context when the node runs.
-Leave the field empty on every later call.
+Leave `skill_requests` empty, always. The domain and the engine are both fixed
+by flags, so whichever of those skills the current step reads is already in your
+context — requesting one bought nothing and cost a second call.
+
+You are not called at every step. Where the route forward is fixed and no
+revision is available — the start of the run, and `installer_complete` — the
+code routes without asking, so the calls you do get are the ones where your
+answer changes something.
