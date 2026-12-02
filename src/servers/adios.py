@@ -709,10 +709,8 @@ class AdiosMpmdServer(_AdiosBase):
 
         extra = self.prepare_run(self.work_dir)
 
-        # The +mpi adios2 is loaded once in front of the launcher so every
-        # block inherits it, or `import adios2` finds the serial wheel and
-        # raises on comm=. `module use` first: spack_mpi/ is not on the site
-        # MODULEPATH, and a task's `module purge` drops what maw.env prepended.
+        # Loaded once in front of the launcher so every block inherits it, or
+        # `import adios2` finds the serial wheel. `module use` first, too.
         prelude = []
         module = self.mpi_module()
         if module:

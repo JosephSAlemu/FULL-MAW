@@ -80,8 +80,9 @@ USE_CASE_SKILL_REDIRECTS: dict[str, str] = {}
 
 
 # __ Condition-A substitute for env knowledge ___________________________________
-# B/C load the real knowledge/local|lcrc skill file, unchanged. A doesn't get that
-# file, just these few bare facts about the machine, so it's not permanently stuck.
+
+# B/C load the real knowledge/local|lcrc skill file. A gets only these bare
+# facts about the machine, so it is not permanently stuck.
 ENV_NOTES = {
     "local": (
         "Environment: a single local machine, no job scheduler. No PBS/LSF, no multi-node "

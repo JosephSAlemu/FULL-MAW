@@ -455,10 +455,8 @@ class PyCompssServer(Server):
             )
             return project, f"{head}<ResourcesList>\n</ResourcesList>\n"
 
-        # A non-interactive ssh worker inherits none of the master's
-        # environment, so an unset JAVA_HOME kills it while the master starts
-        # fine -- the run then looks like a hang. <EnvironmentScript> is COMPSs'
-        # own fix: a path it sources on the worker, so it must be shared-fs.
+        # An ssh worker inherits no environment, so an unset JAVA_HOME kills it
+        # while the master runs. <EnvironmentScript> fixes it, from a shared fs.
         env_script = self.worker_env_script
         app_block = ""
         if env_script and os.path.isfile(env_script):
