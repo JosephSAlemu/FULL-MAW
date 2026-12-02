@@ -175,6 +175,10 @@ class RunMetadata(BaseModel):
     seed: Optional[int] = None
     start_time: str
     end_time: Optional[str] = None
+    # The agent run's own window, inside [start_time, end_time]. None on a
+    # trace written before the marks existed, or one that crashed before them.
+    workflow_start_time: Optional[str] = None
+    workflow_end_time: Optional[str] = None
     final_status: Literal["completed", "failed", "timeout", "unknown"] = "unknown"
     # The human's end-of-run verdict, separate from whether the graph ran to completion.
     # None when the run never reached the verification prompt (e.g. it crashed).
@@ -187,6 +191,12 @@ class RunMetadata(BaseModel):
 class TraceSummary(BaseModel):
     total_events: int
     total_duration_s: float
+    # Optional, so traces written before these existed still validate.
+    # workflow_duration_s excludes process setup and the human verification
+    # prompt; it is the figure to compare between runs.
+    workflow_duration_s: Optional[float] = None
+    setup_s: Optional[float] = None
+    post_run_s: Optional[float] = None
     agents_involved: list[str]
     tool_calls: int
     tool_successes: int

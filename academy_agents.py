@@ -684,7 +684,20 @@ def make_summary(run_log_path, final_state):
     console.print(f"  Agents: {', '.join(summary['agents_involved'])}")
     console.print(f"  Routing path: {' -> '.join(summary['routing_path'])}")
     console.print(f"  Tool calls: {summary['tool_calls']} ({summary['tool_successes']} succeeded)")
-    console.print(f"  Total time: {summary['total_duration_s']}s")
+    _wf = summary.get("workflow_duration_s")
+    if _wf is None:
+        console.print(f"  Total time: {summary['total_duration_s']}s")
+    else:
+        # The workflow figure leads: it is the one comparable between runs.
+        console.print(f"  Workflow time: {_wf}s  [dim](agents only)[/dim]")
+        _setup = summary.get("setup_s")
+        _post = summary.get("post_run_s")
+        _excl = " + ".join(filter(None, [
+            f"{_setup}s setup" if _setup is not None else "",
+            f"{_post}s verification" if _post is not None else "",
+        ]))
+        console.print(f"  Total time: {summary['total_duration_s']}s"
+                      + (f"  [dim](incl. {_excl})[/dim]" if _excl else ""))
 
     total_in = summary.get('total_input_tokens', 0)
     total_out = summary.get('total_output_tokens', 0)
@@ -862,7 +875,15 @@ async def run_agents(manager, explorer, initial_state, run_log_path) -> dict:
     )
 
     console.print("[dim cyan][academy] workflow running -- waiting for completion...[/dim cyan]")
-    final_state = await orchestrator.agentic_workflow()
+    # The comparable window starts here, not at process start: everything above
+    # is Academy and parsl setup, which the LangGraph run this is measured
+    # against never paid. It closes before post_run_review, which blocks on a
+    # human and would otherwise bill their reaction time to the system.
+    tracer.mark_workflow_start()
+    try:
+        final_state = await orchestrator.agentic_workflow()
+    finally:
+        tracer.mark_workflow_end()
     console.print("[dim cyan][academy] orchestrator finished.[/dim cyan]")
 
     # Once, against the finished state -- not inside the explorer, which the
