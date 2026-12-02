@@ -39,22 +39,8 @@ console = Console()
 # A sibling: this module lives in src/ alongside servers/.
 _SERVERS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "servers")
 
-# "adios" is ONE server file that starts one of two classes, chosen by
-# MAW_ADIOS at startup -- see src/servers/adios.py's header.
-#
-#   serial  the PyPI wheel in venv3. SST over TCP, no MPI. Works for every
-#           domain whatever MPI it names; no MPMD, no collective write.
-#   mpi     the +mpi build in spack_mpi/, reached by `module load adios2/...`
-#           in each task command. MPMD and collective writes, bound to that
-#           one MPI.
-#
-# BOTH ARE INSTALLED. PYTHONPATH precedes the venv's site-packages in
-# sys.path, so a loaded module shadows the wheel and unloading restores it --
-# nothing is installed or removed to switch. bootstrap.sh keeps both.
-#
-# The choice is read inside the server rather than here because it decides
-# which TOOLS are registered (run_pipeline vs run_mpmd), and the server is the
-# thing that registers them.
+# One server file, two classes (serial wheel vs +mpi build) chosen by MAW_ADIOS
+# inside the server, since it decides which tools register. Both are installed.
 ENGINE_SERVERS = {
     "parsl": os.path.join(_SERVERS_DIR, "parsl_server.py"),
     "pycompss": os.path.join(_SERVERS_DIR, "pycompss_server.py"),
@@ -64,8 +50,9 @@ ENGINE_SERVERS = {
 
 
 # __ LangChain Tool Wrappers __________________________________________________
-# These tools are bound to the LLM. When called, they delegate to the MCP session
-# stored in _mcp_session (set during the explorer's async run).
+
+# Bound to the LLM; each delegates to the MCP session in _mcp_session, set
+# during the explorer's async run.
 
 _mcp_session: Optional[ClientSession] = None
 
@@ -99,20 +86,9 @@ def _call_mcp_tool(tool_name: str, arguments: dict) -> str:
 
 
 # __ LLM configuration _________________________________________________________
-# Load the project's .env here, in whatever process imports this module.
-#
-# academy_agents.py calls load_dotenv() too, but only in the launching process.
-# Under --env local and --env hpc the Explorer lives in that process and
-# inherits it; under --env multi-node it does not -- it is a Parsl worker on
-# another node, whose environment is whatever worker_init built (modules, venv,
-# setup_hpc.sh, PYTHONPATH) and nothing else. There MODEL_NAME and
-# CODER_MODEL_NAME came back None and ChatOpenAI(model=None) failed pydantic
-# validation before the first LLM call.
-#
-# The path is absolute and __file__-derived on purpose: worker_init does
-# `cd <run_dir>`, so a bare load_dotenv() searching upward from the cwd is
-# searching from the wrong place. load_dotenv does not override variables
-# already set, so this is a no-op in the launching process.
+
+# Loaded here too: a multi-node Explorer is a worker that never saw
+# academy_agents' load_dotenv. Absolute, since worker_init has already cd-ed.
 from dotenv import load_dotenv
 
 load_dotenv(os.path.join(
@@ -121,17 +97,13 @@ load_dotenv(os.path.join(
 
 # __ Skill file helpers ________________________________________________________
 
-# ONE level up: skills/ stays at the repo root, and this file is now in
-# src/. Left __file__-derived rather than imported from consts so this
-# module keeps working when run directly.
+# ONE level up: skills/ is at the repo root and this file is in src/. Left
+# __file__-derived so the module still works run directly.
 _SKILLS_ROOT = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "skills")
 
-# common.consts is dependency-free literals, so importing it here cannot create a
-# circular import. ENV_NOTES used to be duplicated in this file to dodge one that
-# no longer applies -- src/utility.py already reads it from here, and a second
-# copy drifting from the first is how condition A ends up describing a different
-# machine to different agents.
+# Imported, not duplicated: consts is dependency-free literals, and a second
+# copy of ENV_NOTES drifting is how agents get told about different machines.
 from common.consts import USE_CASE_SKILL_REDIRECTS, ENV_NOTES, adios_variant
 
 # Prompts and text constants. Kept in their own module: they are the part that
@@ -198,9 +170,8 @@ def set_condition(condition: str) -> None:
     global _current_condition
     _current_condition = condition
 
-# Skill paths actually read during this run, in first-load order. The post-run
-# review needs to know which domain file was in play so it can propose (and
-# optionally append) edits to the right file rather than guessing.
+# Skill paths read this run, in first-load order, so the post-run review
+# proposes edits to the file that was actually in play.
 _loaded_skills: list[str] = []
 
 @tool
@@ -656,10 +627,8 @@ def _adios_only_tools() -> list:
     return [run_pipeline, write_bp, read_bp]
 
 
-# Tools that exist for one engine only, bound just for that engine so the model
-# is never offered a tool the server does not implement. PyCOMPSs's write_xml is
-# an OVERRIDE -- the server generates the topology itself; Wilkins needs its YAML
-# and the LowFive check; ADIOS depends on the build; parsl needs nothing.
+# Bound per engine so the model is never offered a tool the server lacks.
+# write_xml is an OVERRIDE: the server generates the topology itself.
 _ENGINE_ONLY_TOOLS = {
     "pycompss": [write_xml],
     "wilkins":  [write_config, check_lowfive],
@@ -839,11 +808,8 @@ def _append_to_skill(rel_path: str, section: str, addition: str, is_new_section:
     than at the bottom of the file. Creates the section at the end when it is new.
     Returns a status string describing what happened.
     """
-    # `rel_path` is model output, and this is the only function in the project
-    # that writes into skills/. Confine it the same way the servers confine
-    # write_file: a "../.." in that field would otherwise land outside the
-    # skills tree. The user does see the path before approving, so this is a
-    # backstop rather than the only check -- but it is a cheap one.
+    # `rel_path` is model output and this is the only writer into skills/, so
+    # it is confined like write_file: "../.." would land outside the tree.
     full = os.path.normpath(
         os.path.join(_SKILLS_ROOT, _redirect_skill(rel_path) + ".SKILL.md")
     )
@@ -1166,16 +1132,8 @@ async def _explorer_async(state: dict, engine: str) -> dict:
     if not server_path or not os.path.isfile(server_path):
         raise FileNotFoundError(f"Server not found for engine '{engine}': {server_path}")
 
-    # The server reads where everything lives from the environment and resolves
-    # nothing itself, so whatever is exported here is what it will use. The
-    # setup script run before launch is expected to have set these; the
-    # fallbacks only cover MAW_REPO_ROOT, which is derivable from this file's
-    # own location and is what the other two default from.
-    #
-    # The old HOST_REPO_PATH that used to be set here was read by nothing --
-    # the servers looked for REPO_ROOT -- so the repo root never actually
-    # crossed this boundary and each server silently fell back to its own
-    # __file__. That worked only because the servers live inside the repo.
+    # The server resolves nothing itself, so what is exported here is what it
+    # uses. Only MAW_REPO_ROOT has a fallback; the other two default from it.
     repo_root = os.environ.get(
         "MAW_REPO_ROOT",
         os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1233,11 +1191,8 @@ async def _explorer_async(state: dict, engine: str) -> dict:
             context_parts.append("Tasks to execute:\n" +
                                  "\n".join(f"  {i+1}. {t}" for i, t in enumerate(tasks)))
         if state.get("mpi_slots"):
-            # The allocation is exactly this shape, so get_resources agrees
-            # with it: nnodes, ntasks and ranks_per_node are the same numbers.
-            # Stated here anyway because the rank LAYOUT matters and not just
-            # the total -- 1x8 and 2x4 are both 8 ranks and need different
-            # `--map-by ppr:N:node` values.
+            # Stated even though get_resources agrees: the LAYOUT matters, and
+            # 1x8 and 2x4 are both 8 ranks with different --map-by values.
             context_parts.append(
                 f"MPI capacity: {state['mpi_nodes']} nodes x "
                 f"{state['mpi_ranks_per_node']} ranks per node = "
@@ -1254,17 +1209,8 @@ async def _explorer_async(state: dict, engine: str) -> dict:
         _enabled = state.get("condition", "B") != "A"
         _base_skill = _read_skill("agents/explorer", enabled=_enabled)
 
-        # The domain is chosen on the command line (--domain) and validated
-        # against the folders under skills/use_cases/ before the run starts, so
-        # here it is just read. Nothing is matched, guessed or scanned for.
-        #
-        # What used to be here: the --domain label substring-matched against
-        # every folder name in both directions, and failing that, each
-        # candidate skill's first 500 characters sniffed for a package name
-        # from the installer's stack decision. Either could pick the wrong
-        # folder, and when they picked none the run carried on with no domain
-        # knowledge and reported nothing -- which is the same observable
-        # behaviour as a domain skill that simply has little to say.
+        # Just read: --domain was validated against skills/use_cases/ before
+        # the run started. Nothing is matched, guessed or scanned for.
         _uc_skill = ""
         _domain = (state.get("domain") or "").strip()
         if _enabled and _domain:
@@ -1284,10 +1230,8 @@ async def _explorer_async(state: dict, engine: str) -> dict:
             console.print("[dim yellow][explorer] no --domain given -- running "
                           "without a domain skill[/dim yellow]")
 
-        # force-load the engine skills instead of leaving it to the model to call
-        # load_skill("adios"), that's exactly how you get imports with no real API use.
-        # systems/<engine> loads before knowledge/<ENGINE> so the operational rules
-        # land before the long general reference
+        # Force-loaded, not left to the model to request -- that is how you get
+        # imports with no real API use. Operational rules before the reference.
         _sys_skill_path, _know_skill_path = ENGINE_SKILLS.get(engine, (None, None))
         _engine_skill = ""
         if _sys_skill_path:
@@ -1342,9 +1286,8 @@ async def _explorer_async(state: dict, engine: str) -> dict:
             HumanMessage(content=human_message),
         ]
 
-        # ReAct loop
-        # LLM calls are sync (blocking), tool calls go through MCP async session.
-        # We run LLM in a thread to avoid blocking the event loop.
+        # ReAct loop. LLM calls are sync and tool calls async, so the LLM runs
+        # in a thread to keep the event loop free.
         max_iterations = 100
         exploration_log = []
         iteration = 0
@@ -1368,10 +1311,8 @@ async def _explorer_async(state: dict, engine: str) -> dict:
             _t0 = time.time()
             response = await asyncio.to_thread(llm_with_tools.invoke, messages)
             _latency_s = round(time.time() - _t0, 2)
-            # `or {...}`: extract_usage returns None when the response carries
-            # no usage info, and subscripting it below killed the whole
-            # exploration on an LLM call that had actually succeeded. The
-            # log_token_usage block further down already guarded for this.
+            # `or {...}`: extract_usage returns None without usage info, and
+            # subscripting that killed explorations whose LLM call succeeded.
             _usage = extract_usage(response) or {
                 "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
             }
@@ -1421,9 +1362,8 @@ async def _explorer_async(state: dict, engine: str) -> dict:
                         border_style="yellow",
                     ))
 
-                # load_skill is client side, reads skill files directly via _read_skill.
-                # no server implements it as a tool so it can't go through session.call_tool
-                # like everything else below
+                # Client side: load_skill reads files via _read_skill, so no
+                # server implements it and session.call_tool cannot serve it.
                 if tool_name == "load_skill":
                     tool_result = load_skill.invoke(tool_args)
                     console.print(f"[green][explorer] {tool_name} -> loaded locally[/green]")
@@ -1442,11 +1382,8 @@ async def _explorer_async(state: dict, engine: str) -> dict:
                     ))
                     continue
 
-                # Wait at least as long as we asked the SERVER to wait, plus
-                # slack. A flat 30 min meant a run_workflow(timeout=7200) was
-                # abandoned here while the server stayed inside proc.wait for
-                # another 90 minutes, holding the session and the engine's
-                # process group.
+                # At least as long as the SERVER was asked to wait, plus slack:
+                # a flat 30 min abandoned runs the server was still waiting on.
                 _server_timeout = tool_args.get("timeout")
                 _call_timeout = 1800
                 if isinstance(_server_timeout, (int, float)) and _server_timeout > 0:
@@ -1478,11 +1415,8 @@ async def _explorer_async(state: dict, engine: str) -> dict:
                 except Exception as e:
                     tool_result = json.dumps({"error": str(e)})
 
-                # Determine success/failure from the result.
-                #
-                # Every server now returns the same shapes, because they all
-                # inherit these tools from one base class -- so this no longer
-                # has to guess at per-engine response formats.
+                # Success/failure from the result. Every server inherits these
+                # tools from one base class, so the shapes are the same.
                 tool_succeeded = False
                 display_status = "?"
                 try:
@@ -1495,21 +1429,16 @@ async def _explorer_async(state: dict, engine: str) -> dict:
                         tool_succeeded = False
                         display_status = f"failed (exit {exit_code})"
                     elif status_val == "rejected":
-                        # write_file refused to commit the file -- a syntax
-                        # error, or a path outside the work directory. Scored
-                        # as a failure so the orchestrator can tell a malformed
-                        # file apart from a broken tool.
+                        # write_file refused to commit: a syntax error or a bad
+                        # path. Scored a failure, distinct from a broken tool.
                         tool_succeeded = False
                         display_status = "rejected"
                     elif has_error:
                         tool_succeeded = False
                         display_status = f"error: {parsed['error'][:80]}"
                     elif status_val in ("completed", "success", "written", "cleaned up"):
-                        # "written" is what write_file and write_xml return on
-                        # success, "completed" what a run_workflow that exited 0
-                        # returns. Both are successes; a file written with
-                        # warnings is still written, and the warnings are
-                        # surfaced separately below.
+                        # "written" from write_file/write_xml, "completed" from
+                        # a run_workflow that exited 0. Warnings surface below.
                         tool_succeeded = True
                         display_status = status_val
                         if parsed.get("warnings"):
@@ -1579,11 +1508,8 @@ async def _explorer_async(state: dict, engine: str) -> dict:
                 except (json.JSONDecodeError, AttributeError):
                     pass
                 if tool_name in ("write_file", "write_xml"):
-                    # Print the server's warnings in full. They say whether the
-                    # file looks like it uses the engine at all -- no Parsl app,
-                    # no @task, no ADIOS2 stream -- so a structurally-wrong
-                    # workflow is visible here rather than after a run that
-                    # exits 0 having done nothing with the engine.
+                    # In full: they say whether the file uses the engine at
+                    # all, before a run that exits 0 having not used it.
                     try:
                         r = json.loads(tool_result)
                         for _warning in r.get("warnings", []):
@@ -1660,10 +1586,8 @@ async def _explorer_async(state: dict, engine: str) -> dict:
 
         tracer.log_agent_end("explorer")
 
-        # The orchestrator may route back here for another pass, so the post-run
-        # review does NOT happen inline -- it would prompt the user once per pass.
-        # It runs once after the graph finishes, via post_run_review(). Carry the
-        # closing summary forward so that review can read it back as evidence.
+        # Not inline: the orchestrator may route back, and the review would
+        # prompt per pass. post_run_review() runs it once, after the graph.
         return {
             "exploration_log": exploration_log,
             "current_step": "explorer_complete",

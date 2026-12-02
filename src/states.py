@@ -10,9 +10,8 @@ from pydantic import BaseModel
 class AgentSteps(str, Enum):
     START = "start"
     PLANNER_COMPLETE = "planner_complete"
-    # The installer's pass 1 reports this and stops; pass 2 installs. The route
-    # out is back to the installer, from the _ROUTE table -- not a decision.
-    # The orchestrator's only input at this step is requirements_override.
+    # Pass 1 reports and stops, pass 2 installs. Routed back to the installer
+    # by _ROUTE, not by a decision; the only input is requirements_override.
     INSTALLER_REQUIREMENTS_PENDING_APPROVAL = "installer_requirements_pending_approval"
     INSTALLER_COMPLETE = "installer_complete"
     EXPLORER_COMPLETE = "explorer_complete"
@@ -25,9 +24,8 @@ class AgentState(TypedDict):
     literature_findings:   list[str]
     stack_decision:        list[str]
     modules:               list[str]        # environment modules this run's tools need,
-                                            # read by the planner out of the domain skill.
-                                            # The installer builds compiled packages under
-                                            # them; each task loads them in its own command.
+                                            # read by the planner from the domain skill; the
+                                            # installer builds compiled packages under them.
     tasks:                 list[str]
     exploration_log:       list[dict]       # explorer output (tool call records)
     selected_data_files:   list[str]        # filenames chosen from inputs/data/ at startup
@@ -40,9 +38,8 @@ class AgentState(TypedDict):
     current_step:          str
     orchestrator_feedback: str
     next:                  str
-    #: Revisions used, each capped at MAX_REVISIONS. installer_revisions is
-    #: always 0: the installer has no model, so it is corrected with
-    #: requirements_override rather than revised.
+    #: Revisions used, each capped at MAX_REVISIONS. installer_revisions stays
+    #: 0: with no model, the installer is corrected by requirements_override.
     planner_revisions:     int
     installer_revisions:   int
     explorer_revisions:    int
@@ -63,33 +60,23 @@ class AgentState(TypedDict):
 
 class OrchestratorOutput(BaseModel):
     #: What the orchestrator observed. THE ONLY FIELD THAT REACHES A HUMAN --
-    #: it goes to the run log and the console. Not addressed to another agent;
-    #: no agent receives anything from the orchestrator but the installer, and
-    #: the installer receives a list.
+    #: it goes to the run log and the console, not to another agent.
     reasoning:             str
 
-    #: The FORWARD route is a property of current_step and is not read from
-    #: here. What IS read is a revision request: "planner" at planner_complete,
-    #: or "explorer" at explorer_complete when an expected output is missing.
-    #: Each is honoured at most MAX_REVISIONS times and only with non-empty
-    #: feedback; any other value is replaced by the forward route and logged.
+    #: Revision requests only ("planner" at planner_complete, "explorer" at
+    #: explorer_complete); the forward route comes from current_step instead.
     next:                  Literal["planner", "installer", "explorer", "end"]
 
-    #: What the agent being revised must change. REQUIRED for a revision --
-    #: a revision with nothing to change regenerates the same output, so an
-    #: empty one is refused and the run proceeds forward instead. Blanked on
-    #: a forward step, where there is no recipient.
+    #: What the agent being revised must change. REQUIRED: an empty one would
+    #: regenerate the same output, so it is refused and the run goes forward.
     feedback:              str
 
-    #: Whether the pending requirements.txt installs as written. The code sets
-    #: this true at the approval step either way -- there is nothing a
-    #: withheld approval could achieve on its own.
+    #: Whether the pending requirements.txt installs as written. Set true at
+    #: the approval step either way: withholding approval achieves nothing.
     requirements_approved: bool = False
 
-    #: The corrected package list, when the orchestrator does not want the one
-    #: the installer wrote. The installer has no language model -- it writes a
-    #: list to disk and runs pip -- so a different list is the only thing that
-    #: alters the outcome, and the orchestrator supplies it itself.
+    #: The corrected package list. The installer only writes a list and runs
+    #: pip, so a different list is the one thing that changes the outcome.
     requirements_override: list[str] = []
 
     #: First call only.
@@ -99,17 +86,8 @@ class OrchestratorOutput(BaseModel):
 class PlannerOutput(BaseModel):
     literature_findings: list[str]
     stack_decision:      list[str]
-    #: Environment modules the domain skill says this run's tools need, e.g.
-    #: ["lammps"]. Names only -- no `module load` prefix, no version guessing.
-    #:
-    #: It is a planner output because the planner is the agent that reads the
-    #: domain skill, and the module is stated there in prose. The installer has
-    #: no language model and cannot extract it; without this field it had no way
-    #: to know which module to build compiled packages (mpi4py, bindings with
-    #: MPI-linked extensions) under, and pip silently compiled against whatever
-    #: the launching shell happened to have.
-    #:
-    #: Empty when the domain names no module.
+    #: Modules the domain skill says this run's tools need, e.g. ["lammps"].
+    #: Names only; a planner output because it reads the skill. [] if none.
     modules:             list[str] = []
     tasks:               list[str]
     skill_requests:      list[str] = []

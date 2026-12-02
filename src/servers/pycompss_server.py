@@ -122,9 +122,8 @@ class PyCompssServer(Server):
         ),
     )
 
-    #: Activates the current virtualenv on the worker nodes. The whole premise
-    #: here is a pip install in a venv, so without this the workers import a
-    #: pycompss that is not the one the master is running.
+    #: Activates the current virtualenv on the workers; without it they import
+    #: a pycompss that is not the one the master runs.
     PROPAGATE_VENV_FLAG = "--python_propagate_virtual_environment=true"
 
     def __init__(self) -> None:
@@ -139,9 +138,8 @@ class PyCompssServer(Server):
         }
         #: Kinds the agent wrote by hand. The generator leaves these alone.
         self.xml_overridden: dict[str, bool] = {k: False for k in self.XML_KINDS}
-        #: host -> reachable. Probed at most once per host per session: an SSH
-        #: round trip is cheap but get_resources is called repeatedly, and the
-        #: answer cannot change inside one allocation.
+        #: host -> reachable, probed once per host per session: get_resources
+        #: is called repeatedly and the answer cannot change in one allocation.
         self._ssh_cache: dict[str, tuple[bool, str]] = {}
         self._topology: dict = {}
 
@@ -240,9 +238,8 @@ class PyCompssServer(Server):
                 "# non-interactive ssh that inherits nothing.\n"
                 f"export JAVA_HOME={shlex.quote(java_home)}\n"
                 'export PATH="${JAVA_HOME}/bin:${PATH}"\n'
-                # BOTH lib/server and lib: lib/server has libjvm.so, lib has
-                # libjli.so and the rest of the launcher libraries, and COMPSs's
-                # C++ bindings dlopen the JVM.
+                # BOTH: lib/server has libjvm.so, lib has libjli.so and the
+                # rest, and COMPSs's C++ bindings dlopen the JVM.
                 'export LD_LIBRARY_PATH="${JAVA_HOME}/lib/server:'
                 '${JAVA_HOME}/lib:${LD_LIBRARY_PATH:-}"\n'
             )
@@ -355,9 +352,8 @@ class PyCompssServer(Server):
         raw_hosts = [h for h in (info.get("nodelist") or "").split(",") if h]
         units = max(1, int(info.get("ranks_per_node") or 1))
 
-        # Off a scheduler PBS reports nothing, so ranks_per_node is 1 and the
-        # master would run one task at a time on a machine with 8 cores. The
-        # core count is the honest answer there; inside PBS the allocation wins.
+        # Off a scheduler PBS reports nothing and ranks_per_node is 1, so the
+        # core count is the honest answer; inside PBS the allocation wins.
         if not info.get("in_pbs"):
             units = max(units, os.cpu_count() or 1)
 
@@ -367,9 +363,8 @@ class PyCompssServer(Server):
             if name not in hosts:
                 hosts.append(name)
 
-        # One node (or none named) -> master_only, and the probe is SKIPPED
-        # entirely: there is no remote worker to reach, so a failing `ssh` to
-        # our own FQDN would reject a topology that does not use ssh at all.
+        # One node (or none) -> master_only, probe SKIPPED: a failing ssh to
+        # our own FQDN would reject a topology that never uses ssh.
         if len(hosts) <= 1:
             return {
                 "mode": "master_only",
@@ -386,9 +381,8 @@ class PyCompssServer(Server):
                 ),
             }
 
-        # Probed concurrently and under one budget. Serially at ~40s a host,
-        # a wide allocation of unreachable nodes outlasts the explorer's
-        # per-tool-call ceiling and get_resources never answers at all.
+        # Concurrent, under one budget: serially at ~40s a host, a wide
+        # allocation outlasts the explorer's per-tool-call ceiling.
         usable, unusable, reasons = [], [], {}
         results = self._probe_hosts(hosts)
         for host in hosts:
@@ -461,24 +455,8 @@ class PyCompssServer(Server):
             )
             return project, f"{head}<ResourcesList>\n</ResourcesList>\n"
 
-        # COMPSs starts each remote worker over SSH, and a NON-INTERACTIVE ssh
-        # session inherits none of the master's environment. The worker then runs
-        # Runtime/scripts/system/runtime/bindings.sh, which does
-        #
-        #     libjava=$(find "${JAVA_HOME}"/lib/ -name libjvm.so | head -n 1)
-        #
-        # so an unset JAVA_HOME becomes `find /lib/ ...`, finds nothing, and the
-        # worker dies with "Can't find JVM libraries in JAVA_HOME" -- while the
-        # master, which has the variable, starts fine. Every task then sits
-        # unscheduled and the run looks like a hang.
-        #
-        # <EnvironmentScript> is COMPSs' own answer: a path it sources on the
-        # worker before starting it (project_schema.xsd -> ApplicationType, read
-        # by WorkerStarter.getEnvScriptPaht). Resolved by the worker_env_script
-        # property, so the SSH probe and the generated XML cannot disagree about
-        # which script the worker gets. It has to sit on a filesystem every node
-        # can see -- which the work directory is, on a cluster with a shared
-        # home or project space, and is not on a node-local scratch.
+        # An ssh worker inherits no environment, so an unset JAVA_HOME kills it
+        # while the master runs. <EnvironmentScript> fixes it, from a shared fs.
         env_script = self.worker_env_script
         app_block = ""
         if env_script and os.path.isfile(env_script):
@@ -605,11 +583,8 @@ class PyCompssServer(Server):
         """
         notes = super().workflow_notes(code)
 
-        # The expensive one. COMPSs 3.4's mpi.py assigns `processes` to the
-        # task's NODE reservation and defaults processes_per_node to 1, so
-        # @mpi(processes=8) alone asks for eight nodes at one rank each and
-        # fails with "not enough slots available" on any smaller allocation.
-        # Cheap to check here; an hour of confusion otherwise.
+        # COMPSs 3.4 assigns `processes` to the NODE reservation and defaults
+        # processes_per_node=1, so @mpi(processes=8) asks for eight nodes.
         if "@mpi(" in code and "processes_per_node" not in code:
             plan = self._topology or self.plan_topology()
             notes.append(
@@ -640,10 +615,8 @@ class PyCompssServer(Server):
                 "which builds `mpirun -np N <flags> <binary>` for you."
             )
 
-        # Precise patterns, not a `".sh" in code` substring test -- that one
-        # fired on `cat.shape[0]` and warned about a perfectly good file.
-        # Matches: a shell interpreter as the binary, a shebang being written,
-        # or a quoted path ending in .sh/.bash.
+        # Precise patterns, not `".sh" in code` -- that fired on `cat.shape[0]`.
+        # Matches a shell binary, a shebang, or a quoted .sh/.bash path.
         shell_patterns = (
             r"""binary\s*=\s*["'](?:/[\w./-]*/)?(?:ba|z|k)?sh["']""",
             r"#!\s*/(?:usr/)?bin/(?:env\s+)?(?:ba|z|k)?sh",
@@ -677,10 +650,8 @@ class PyCompssServer(Server):
 
         return notes
 
-    #: COMPSs loads <install>/Runtime/configuration/mpi/<type>.properties. The
-    #: shipped files are impi, openmpi and slurm -- there is NO ompi.properties,
-    #: so the value the 3.4 docs give ("ompi") logs "Can't load MPIRUN type" and
-    #: silently uses defaults. COMPSs' own tests export openmpi.
+    #: Names a shipped Runtime/configuration/mpi/<type>.properties: impi,
+    #: openmpi or slurm. The docs' "ompi" has no file and silently defaults.
     DEFAULT_MPIRUN_TYPE = "openmpi"
 
     def launch_env(self) -> dict:
@@ -837,11 +808,8 @@ class PyCompssServer(Server):
         command += self.extra_flags
         return [*command, workflow_path, *args]
 
-    #: COMPSs writes its per-task job logs under ~/.COMPSs/<app>_NN/jobs/, which
-    #: is outside work_dir and so invisible to the inherited collect_logs. That
-    #: is where the real failure lives: the master can exit 0 while a task has
-    #: failed, so a run that reports "completed" with no deliverable is
-    #: diagnosed here or not at all.
+    #: Per-task logs live in ~/.COMPSs/<app>_NN/jobs/, outside work_dir and so
+    #: invisible to collect_logs -- and the master can exit 0 with tasks failed.
     COMPSS_HOME_LOGS = "~/.COMPSs"
 
     def collect_logs(self, max_files: int = 4, tail: int = 1500) -> dict:

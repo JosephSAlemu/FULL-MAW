@@ -23,11 +23,8 @@ import warnings
 
 from pypdf import PdfReader
 
-# pypdf is noisy about malformed cross-reference tables ("Ignoring wrong
-# pointing object N") on papers it recovers from perfectly well. The filter
-# used to live in utility.py, which uses no pypdf at all -- it worked only
-# as an import side effect of this module importing that one. It belongs
-# beside the PdfReader it is for.
+# pypdf is noisy about malformed xref tables on papers it recovers from fine.
+# The filter lives beside the PdfReader it is for.
 warnings.filterwarnings("ignore", module="pypdf")
 from states import PlannerOutput, OrchestratorOutput, AgentState, AgentSteps
 from utility import (_list_skills, _env_knowledge, _invoke_structured,
@@ -47,9 +44,8 @@ _PDF_TEXT_CACHE: dict[tuple, str] = {}
 
 PDF_MAX_CHARS = int(os.getenv("MAW_PDF_MAX_CHARS", "120000"))
 
-#: How many times the orchestrator may send ONE agent back. Per agent, per run.
-#: Only the planner and the explorer are revisable; the installer is corrected
-#: with a list instead, having no model to revise with.
+#: How many times the orchestrator may send ONE agent back, per run. Planner
+#: and explorer only; the installer is corrected with a list instead.
 MAX_REVISIONS = int(os.getenv("MAW_MAX_REVISIONS", "1"))
 
 
@@ -176,20 +172,15 @@ class Planner(RemoteLoggingAgent):
             _env_kn = await _env_knowledge(state.get("env", "local"), "planner", enabled=_enabled)
             _env_section = f"\n\n=== Environment Knowledge ===\n{_env_kn}" if _env_kn else ""
 
-            # The use case comes from --domain, resolved and validated before the
-            # run started -- it is NOT offered in the skill index for the model
+            # The use case comes from --domain and is not offered for the model
             # to pick. Only system (engine) skills are requestable.
             _domain = state.get("domain", "")
             _domain_skill = await _resolve_use_case_skill(_domain, "planner", enabled=_enabled)
             _domain_section = (f"\n\n=== Domain Skill ({_domain}) ===\n{_domain_skill}"
                                if _domain_skill else "")
 
-            # The engine is fixed by --engine, exactly like the domain. Offering
-            # the whole systems/ list let the model pick one, and it could pick
-            # a different one than the run is using -- a --engine parsl run was
-            # reviewed against PyCOMPSs because the orchestrator chose
-            # systems/pycompss off this index. Only the run's own engine is
-            # offered now.
+            # Only the run's own engine: offering all of systems/ let the model
+            # pick another, and review a parsl run against PyCOMPSs.
             _engine = state.get("engine", "parsl")
             if _base:
                 _sys = await _list_skills("systems")
@@ -205,9 +196,8 @@ class Planner(RemoteLoggingAgent):
             _data_files = state.get("selected_data_files", [])
             _data_section = (f"\n\nAvailable input data files (in /app/inputs/data/):\n" +
                              "\n".join(f"  - {f}" for f in _data_files)) if _data_files else ""
-            # State the engine in the message too, not just the skill index: the
-            # tasks this returns have to be expressible in it, and the
-            # orchestrator reviews them against the same engine.
+            # In the message too, not just the skill index: the tasks have to
+            # be expressible in it, and are reviewed against it.
             _engine_line = f"\n\nWorkflow engine: {_engine} (fixed for this run)"
             _human = (f"Goal: {state['goal']}{_engine_line}{_data_section}"
                       f"\n\nPaper:\n{pdf_text}{feedback_section}")
@@ -233,20 +223,8 @@ class Planner(RemoteLoggingAgent):
                 _human_msg,
             ], "planner")
 
-            # Two-pass: if sub-skills requested, load them and re-invoke once.
-            #
-            # The second pass does NOT resend the paper. It used to reuse
-            # _human_msg, which carries the whole PDF (and the image, if there
-            # is one), so the longest call in the run happened twice -- the
-            # second time with the skill text on top of it. The paper is
-            # already distilled into the first pass's findings, so the revision
-            # only needs those, the goal, and the skills now in the system
-            # prompt. Halves the planner's wall clock and removes one of the
-            # two chances to lose the response.
-            # Drop any use_cases/* request: the domain skill is already in the
-            # prompt and is not the model's to choose. Without this filter a
-            # model that ignores the instruction can still pull a second,
-            # different domain in on the revision pass.
+            # Two-pass: load requested sub-skills and re-invoke once WITHOUT the
+            # paper (pass 1's findings carry it). use_cases/* requests dropped.
             _reqs = [r for r in result.skill_requests if not r.startswith("use_cases/")]
             if len(_reqs) != len(result.skill_requests):
                 console.print("[yellow][planner] ignoring use_cases/* skill request; "
@@ -390,26 +368,20 @@ class Installer(RemoteLoggingAgent):
         """
         try:
             tracer.log_agent_start("installer")
-            # BUILDS_PATH, not __file__-relative: this module lives in src/, so
-            # "the directory holding this file" would put requirements.txt in
-            # src/builds/. Everything else -- the installer skills,
-            # PROJECT_LAYOUT, the README, the explorer resolving /app/work/builds/ --
-            # means work/builds/.
+            # BUILDS_PATH, not __file__-relative: this module is in src/, so
+            # that would write src/builds/ instead of work/builds/.
             os.makedirs(BUILDS_PATH, exist_ok=True)
             requirements_path = os.path.join(BUILDS_PATH, "requirements.txt")
 
-            # requirements_override wins over stack_decision. It is the
-            # orchestrator's corrected list, and the orchestrator is the only
-            # agent that reviews the file -- see the gate in Orchestrator.
+            # requirements_override wins: it is the orchestrator's corrected
+            # list, and the orchestrator is the only reviewer of the file.
             override = [pkg for pkg in state.get("requirements_override", []) if pkg]
             stack = override or [pkg for pkg in state.get("stack_decision", []) if pkg]
 
             # ---- PASS 1: write, then stop for approval --------------------
             if not state.get("requirements_approved"):
-                # Always regenerate. A requirements.txt on disk is from a
-                # previous run -- possibly a different engine or domain -- and
-                # reusing it is how a stale package reaches the venv. This also
-                # means a re-entry produces the same bytes; see the docstring.
+                # Always regenerate: a file on disk is from a previous run,
+                # and reusing it is how a stale package reaches the venv.
                 content = "\n".join(stack) + ("\n" if stack else "")
                 with open(requirements_path, "w") as f:
                     f.write(content)
@@ -438,9 +410,9 @@ class Installer(RemoteLoggingAgent):
                 }
 
             # ---- PASS 2: approved, install --------------------------------
-            # An override means the orchestrator approved a DIFFERENT list from
-            # the one pass 1 wrote, so the file on disk is stale: rewrite it
-            # before reading it back, or pip installs the rejected set.
+
+            # An override means the approved list differs from what pass 1
+            # wrote, so rewrite the file or pip installs the rejected set.
             if override:
                 content = "\n".join(override) + "\n"
                 with open(requirements_path, "w") as f:
@@ -452,9 +424,8 @@ class Installer(RemoteLoggingAgent):
                     border_style="cyan",
                 ))
 
-            # Read back rather than rebuilding from stack_decision: the
-            # orchestrator approved the FILE, and rebuilding here would install
-            # something it never saw if stack_decision changed in between.
+            # Read back, not rebuilt from stack_decision: the orchestrator
+            # approved the FILE, and a rebuild could differ from it.
             if os.path.isfile(requirements_path):
                 with open(requirements_path) as f:
                     content = f.read()
@@ -472,25 +443,8 @@ class Installer(RemoteLoggingAgent):
                     "current_step": AgentSteps.INSTALLER_COMPLETE,
                 }
 
-            # WHERE THIS RUNS, AND WHY IT MATTERS.
-            #
-            # This process is the launching one -- the Installer runs in the
-            # event loop, not on a worker -- so pip installs into the venv using
-            # whatever environment the agent was started in. For a pure-Python
-            # package that is fine. For one that COMPILES against MPI (mpi4py,
-            # or any package with MPI-linked extensions) it is a trap: the
-            # compiler pip finds is whatever `mpicc` resolves to here, while the
-            # MPI the tasks actually use is loaded inside each task's own
-            # command string, on a node this process never touched. Those two
-            # are not the same environment, and the mismatch is silent -- pip
-            # succeeds, and the import fails much later with a missing libmpi or
-            # a dead collective.
-            #
-            # state["modules"] closes the gap. The planner reads the domain
-            # skill, which names the module in prose, and returns it as a field;
-            # pip then runs under it in a login shell (which is also what
-            # defines `module` in the first place). Empty when the domain names
-            # no module, in which case pip inherits this process's environment.
+            # pip runs HERE while the tasks' MPI loads on another node, so
+            # anything compiled against MPI needs state["modules"] to match.
             modules = [m.strip() for m in state.get("modules", []) if m.strip()]
             pip_argv = [sys.executable, "-m", "pip", "install"] + stack
 
@@ -500,9 +454,8 @@ class Installer(RemoteLoggingAgent):
                               f"{', '.join(modules)}[/dim cyan]")
                 command = [
                     "bash", "-lc",
-                    # purge first: whatever the launching shell happens to have
-                    # loaded is not what the domain asked for, and a stale MPI
-                    # here is compiled straight into the bindings.
+                    # purge first: the launching shell's modules are not what
+                    # the domain asked for, and a stale MPI compiles straight in.
                     "module purge 2>/dev/null || true && "
                     + loads + " "
                     + " ".join(shlex.quote(a) for a in pip_argv),
@@ -532,9 +485,8 @@ class Installer(RemoteLoggingAgent):
             })
             tracer.log_agent_end("installer")
 
-            # A pip failure is reported, not raised. The orchestrator decides
-            # whether a missing package is fatal for this run -- the explorer
-            # can often proceed, and check_package tells it what is there.
+            # Reported, not raised: the orchestrator decides whether a missing
+            # package is fatal, and the explorer can often proceed.
             return {
                 "requirements_content": content,
                 "current_step": AgentSteps.INSTALLER_COMPLETE,
@@ -588,16 +540,12 @@ class Explorer(RemoteLoggingAgent):
         Explorer node -- connects to MCP server and runs a ReAct tool-calling loop
         to execute workflow tasks step by step.
         """
-        # `global _current_condition` here would bind a name in THIS module,
-        # leaving mcp_explorer's own flag at its default and silently
-        # disabling condition A's skill suppression for the explorer.
+        # A `global` here would bind in THIS module, leaving mcp_explorer's
+        # own flag at its default and disabling condition A for the explorer.
         mcp_explorer.set_condition(state.get("condition", "B"))
 
-        # stdout was already pointed at log_path by agent_on_startup, once for
-        # this process -- see RemoteLoggingAgent. Redirecting again per action
-        # would open the same file a second time and interleave with the first.
-        # The trace is flushed on the way out, including on failure, so a pass
-        # that raises still leaves its events on the shared filesystem.
+        # stdout is already at log_path from agent_on_startup; redirecting per
+        # action would interleave two handles on one file.
         try:
             return await self._explore(state)
         finally:
@@ -641,23 +589,8 @@ class Orchestrator(Agent):
         self.agent_state = agent_state
 
     async def agent_on_startup(self) -> None:
-        # `self.agents` holds Handles, not the actual remote instances -- setting an
-        # attribute on a handle does NOT set it on the remote agent. Push the model
-        # through an explicit action instead.
-        #
-        # Send the three strings rather than a built ChatOpenAI: the agents are on
-        # other nodes, so the argument has to serialize across the exchange, and the
-        # httpx client inside a ChatOpenAI will not pickle. Each agent builds its own.
-        #
-        # Only the Planner. It is the one agent that reads self.model; the
-        # Installer never makes an LLM call, and the Explorer builds its own client
-        # from CODER_MODEL_NAME inside _explorer_async. Pushing to the Explorer was
-        # not just wasted -- it was on the critical path: the Explorer lives in its
-        # own PBS allocation, so awaiting its reply here blocked this startup hook,
-        # and therefore the whole graph, until that job was scheduled and its node
-        # had imported everything from GPFS. Without the call, the Planner and
-        # Installer run while the Explorer's job queues, and the queue wait is
-        # hidden behind work the run had to do anyway.
+        # Handles, not instances, and ChatOpenAI will not pickle: push three
+        # strings. Planner ONLY -- the Explorer would block on its queue wait.
         await self.agents["planner"].set_model_config(
             model=self.model, base_url=self.base_url, api_key=self.api_key,
         )
@@ -694,16 +627,11 @@ class Orchestrator(Agent):
             rev_str = " | ".join(f"{k}: {v}" for k, v in revisions.items() if v > 0)
             console.print(f"[dim yellow][orchestrator] revision counts -- {rev_str}[/dim yellow]")
 
-        # The engine was reaching this prompt in exactly one place -- the
-        # ENGINE USAGE WARNING below, which only fires once an exploration_log
-        # exists. On the call right after the planner there was none, so the
-        # orchestrator reviewed the plan with no idea which engine it was for
-        # and took its cue from the systems/ skill index instead.
+        # Stated unconditionally: the warning below fires only once an
+        # exploration_log exists, leaving the post-planner review engine-blind.
         _engine = state.get("engine", "parsl")
-        # .value, not the member: AgentSteps is a str Enum, and f-string
-        # formatting of one yields "AgentSteps.PLANNER_COMPLETE" rather than
-        # "planner_complete" -- so the prompt that tells the orchestrator to
-        # compare current_step against a literal string never matched.
+        # .value, not the member: f-formatting a str Enum yields
+        # "AgentSteps.PLANNER_COMPLETE", which matches no literal in the prompt.
         _step_now = state.get("current_step", "")
         _step_now = getattr(_step_now, "value", _step_now)
         parts = [
@@ -764,9 +692,8 @@ class Orchestrator(Agent):
         _env_kn = await _env_knowledge(state.get("env", "local"), "orchestrator", enabled=_enabled)
         _env_section = f"\n\n=== Environment Knowledge ===\n{_env_kn}" if _env_kn else ""
 
-        # Same as the planner: the use case is fixed by --domain, not chosen by
-        # the model. This also removes the second orchestrator call that used to
-        # happen at START purely to load a use-case skill it had just asked for.
+        # Same as the planner: --domain fixes the use case, which also removes
+        # a second START call that only loaded the skill it just asked for.
         _domain = state.get("domain", "")
         _domain_skill = await _resolve_use_case_skill(_domain, "orchestrator", enabled=_enabled)
         _domain_section = (f"\n\n=== Domain Skill ({_domain}) ===\n{_domain_skill}"
@@ -812,27 +739,9 @@ class Orchestrator(Agent):
                 ], "orchestrator")
 
         # ---- ROUTING: FORWARD BY DEFAULT, ONE REVISION EACH ------------
-        #
-        #   orchestrator -> planner -> orchestrator -> installer
-        #     -> orchestrator -> installer (pass 2) -> explorer
-        #     -> orchestrator -> end
-        #
-        # The forward route is a property of the step, so the model is not
-        # asked for it. What the model MAY ask for is a revision, and each
-        # agent gets AT MOST ONE per run:
-        #
-        #   planner  -- the plan is wrong. Feedback says what to change.
-        #   explorer -- an EXPECTED OUTPUT IS MISSING OR WRONG. Nothing else:
-        #               the explorer already retries inside its own ReAct loop,
-        #               three attempts per problem, so sending it back over
-        #               something it already exhausted re-does that work and
-        #               ends the same way. A deliverable that never appeared is
-        #               the one thing a second pass can actually change.
-        #
-        # The cap is the point. Re-entering the planner costs a full LLM
-        # session plus a PDF re-read, and an uncapped version of this was
-        # observed looping on the same objection; one round catches a genuinely
-        # bad result without letting a stubborn model stall the run.
+
+        # The step fixes the forward route; only revisions are the model's, one
+        # per agent. Explorer revisions are for a MISSING OUTPUT alone.
         _FORWARD = {
             AgentSteps.START: "planner",
             AgentSteps.PLANNER_COMPLETE: "installer",
@@ -862,9 +771,8 @@ class Orchestrator(Agent):
                     f"proceeds to {_forward}[/yellow]"
                 )
             elif not result.feedback.strip():
-                # A revision with nothing to change regenerates the same
-                # output. The feedback IS the instruction, so without one
-                # there is no revision to make.
+                # The feedback IS the instruction: without one, a revision
+                # just regenerates the same output.
                 console.print(
                     f"[yellow][orchestrator] asked to revise {_back} with no "
                     f"feedback; a revision with nothing to change returns the "
@@ -883,9 +791,8 @@ class Orchestrator(Agent):
                 f"from {_step_now} is {result.next}[/dim yellow]"
             )
 
-        # The installer is the one agent that cannot act on prose: it has no
-        # language model, so a different LIST is the only thing that changes
-        # what it installs.
+        # The installer cannot act on prose -- it has no model -- so only a
+        # different LIST changes what it installs.
         if _step == AgentSteps.INSTALLER_REQUIREMENTS_PENDING_APPROVAL:
             if result.requirements_override:
                 console.print(
@@ -894,9 +801,8 @@ class Orchestrator(Agent):
                 )
             result.requirements_approved = True
 
-        # Feedback reaches the agent being revised, and nobody else: on a
-        # forward step there is no recipient, and leaving a stale string in
-        # state would put it in front of the next agent to read it.
+        # Cleared on a forward step, where there is no recipient: a stale
+        # string would land in front of the next agent to read it.
         if not revision_update:
             result.feedback = ""
 
@@ -939,10 +845,8 @@ class Orchestrator(Agent):
         async def route_orchestrator(state: AgentState) -> str:
             return state["next"]
 
-        # Adapter nodes: `self.agents[...]` holds academy Handles to remote-ish
-        # Planner/Installer/Explorer agents. LangGraph nodes must be plain
-        # `fn(state) -> dict` callables, so wrap each handle call rather than
-        # passing the handle attribute (or an unbound class method) directly.
+        # LangGraph nodes must be plain `fn(state) -> dict`, so each academy
+        # Handle call is wrapped rather than passed directly.
         async def planner_node(state: AgentState) -> dict:
             return await self.agents["planner"].planner(state)
 

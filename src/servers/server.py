@@ -114,15 +114,8 @@ class Server(ABC):
                 f"in every tool result and in the trace."
             )
 
-        # THREE levels up, not two. This file lives in src/servers/, so
-        # "the directory above this one" is src/ -- which would make
-        # work_dir src/work/run0, data_dir src/inputs/data, and resolve
-        # every /app/ alias to src/. None of those exist, and a nonexistent
-        # work_dir is created on first write rather than erroring, so the
-        # symptom would be a run whose outputs are in the wrong place.
-        #
-        # MAW_REPO_ROOT is what academy_agents exports and normally wins;
-        # this default only matters when a server is started by hand.
+        # THREE levels up from src/servers/, not two: two puts work_dir and
+        # every /app/ alias under src/, silently. MAW_REPO_ROOT normally wins.
         self.repo_root = os.environ.get(
             "MAW_REPO_ROOT",
             os.path.dirname(os.path.dirname(os.path.dirname(
@@ -134,9 +127,8 @@ class Server(ABC):
         self.data_dir = os.environ.get(
             "MAW_DATA_DIR", os.path.join(self.repo_root, "inputs", "data")
         )
-        # One interpreter for everything the server runs: the workflow, pip, and
-        # import probes. They must agree, or check_package answers about a venv
-        # the workflow never sees.
+        # One interpreter for the workflow, pip and import probes: otherwise
+        # check_package answers about a venv the workflow never sees.
         self.python = os.environ.get(
             "MAW_PYTHON", os.environ.get("VENV_PYTHON", sys.executable)
         )
@@ -243,10 +235,8 @@ class Server(ABC):
         """Engine facts to merge into get_resources. Default: none."""
         return {}
 
-    #: Structural expectations for a generated workflow file, as data rather
-    #: than code, so a subclass declares them instead of implementing a check.
-    #: Each entry is (alternatives, message): if none of `alternatives` appears
-    #: in the file, `message` is reported. Default: nothing expected.
+    #: (alternatives, message) per entry: if none of `alternatives` is in the
+    #: file, `message` is reported. Data, so a subclass declares not codes it.
     WORKFLOW_CHECKS: tuple[tuple[tuple[str, ...], str], ...] = ()
 
     def workflow_notes(self, code: str) -> list[str]:
@@ -603,10 +593,8 @@ class Server(ABC):
         """
         extra = extra or {}
         started = time.time()
-        # log_prefix => the child writes to <work_dir>/<run_id>.out/.err, which
-        # can be tailed while the run is in flight instead of only after it
-        # ends. The paths go back in the result so the agent can read_file them
-        # and the operator can tail them.
+        # log_prefix => the child writes <work_dir>/<run_id>.out/.err, tailable
+        # mid-run; the paths go back in the result for read_file.
         result = self._run(command, timeout=timeout, env=self.launch_env(),
                            log_prefix=run_id)
         duration = round(time.time() - started, 2)
@@ -917,11 +905,8 @@ class Server(ABC):
             "in_pbs": in_pbs,
             "nnodes": nnodes,
             "ntasks": ntasks,
-            # Rank slots on each node, i.e. the allocation's mpiprocs. Named
-            # for what it is rather than for cores: the chunk's ncpus is a
-            # whole node (CORES_PER_NODE) in every run, so it says nothing
-            # about rank layout and nothing should be sized from it. The rank
-            # shape is this number, from the node file.
+            # The allocation's mpiprocs, from the node file. Not cores: the
+            # chunk's ncpus is a whole node and says nothing about rank layout.
             "ranks_per_node": max(1, ntasks // max(nnodes, 1)),
             "nodelist": nodelist,
             "launcher": self.mpi_launcher,

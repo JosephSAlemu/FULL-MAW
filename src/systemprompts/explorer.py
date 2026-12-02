@@ -29,13 +29,8 @@ import that no longer applies. It now imports the one in common.consts.
 
 # __ Skill paths ______________________________________________________________
 
-# What load_skill accepts, and the file each name maps to. Deliberately only the
-# two the Explorer is told to choose between.
-#
-# NOTE: src/common/consts.py defines ENV_KNOWLEDGE with these same two entries plus
-# a "multi-node" one. They have not been merged because the extra key changes
-# behaviour here: it would let the model call load_skill("multi-node") and get a
-# skill file that is not written yet. Worth consolidating once that file exists.
+# What load_skill accepts: deliberately only these two. Not merged with
+# consts.ENV_KNOWLEDGE, whose extra "multi-node" file is not written yet.
 KNOWLEDGE_SKILLS = {
     "local": "knowledge/local",
     "hpc":   "knowledge/lcrc",
@@ -44,9 +39,8 @@ KNOWLEDGE_SKILLS = {
 
 # __ Execution contract _______________________________________________________
 
-# Per-engine execution contract, appended to the system prompt. Every engine
-# works the same way -- write the files, then run the workflow -- so the head is
-# shared and only the constructs the workflow file must use differ.
+# Per-engine execution contract, appended to the system prompt: the head is
+# shared, only the constructs the workflow file must use differ.
 EXEC_PROMPT_HEAD = """\
 ## How You Execute Work
 
@@ -252,9 +246,8 @@ ENGINE_SKILLS = {
     "wilkins":  ("systems/wilkins",  "knowledge/WILKINS"),
 }
 
-# Tool calls whose result says whether the engine was really used: the ones that
-# commit a file, and every launcher. run_pipeline and write_stage were missing,
-# so engine_verified was never computed for the DEFAULT (serial) adios path.
+# Tool calls whose result says whether the engine was really used: the ones
+# that commit a file, and every launcher.
 ENGINE_RELEVANT_TOOLS = (
     "write_file", "write_stage", "write_config",
     "run_workflow", "run_mpmd", "run_pipeline",
@@ -262,14 +255,8 @@ ENGINE_RELEVANT_TOOLS = (
 
 # __ Artifact filtering _______________________________________________________
 
-# Directories under work/ that hold the engine's own bookkeeping rather than
-# anything the run produced: Parsl's run_dir (interchange and block logs,
-# submit scripts), the multi-node Parsl scratch, and the per-launch stdout/
-# stderr temp files _run_bash_command creates. In the sample runs these are
-# the majority of the tree -- 90% of the files in the cosmology archive -- and
-# every one of them is walked, stat'd, written into the trace, schema-validated
-# and JSON-dumped on *each* explorer pass, then copied again by run_archiver.
-# They say nothing about whether the workflow produced its outputs.
+# Engine bookkeeping under work/ (Parsl run_dir and scratch, per-launch temp
+# logs): ~90% of the tree, and silent on whether the run produced outputs.
 SCRATCH_DIRS = {".parsl", "runinfo", "_task_scripts", "__pycache__", "_compss_config"}
 
 # __ Explorer System Prompt ___________________________________________________

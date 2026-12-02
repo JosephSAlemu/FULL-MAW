@@ -52,21 +52,14 @@ async def _read_skill(rel_path: str, agent_name: str, enabled: bool = True) -> s
     requested = rel_path
     rel_path = _redirect_skill(rel_path)
     if rel_path != requested:
-        # USE_CASE_SKILL_REDIRECTS can point a request at a completely
-        # different file. Only the post-redirect path reaches the tracer, so
-        # a substitution used to be invisible: the trace said one skill was
-        # loaded while the prompt contained another. Say it out loud.
+        # Only the post-redirect path reaches the tracer, so a substitution
+        # would otherwise be invisible in the trace. Say it out loud.
         console.print(f"[yellow][{agent_name}] skill redirect: "
                       f"{requested} -> {rel_path}[/yellow]")
     full = os.path.join(SKILLS_PATH, rel_path + ".SKILL.md")
 
-    # A use case may be laid out either way, and BOTH requests must work on
-    # BOTH layouts:
-    #   old: use_cases/<name>/<agent>.SKILL.md, one file per agent
-    #   new: use_cases/<name>/domain.SKILL.md,  one file for all agents
-    # So a per-agent request falls back to domain, and a domain request falls
-    # back to this agent's file. Only the direction agent->domain existed
-    # before, which left "use_cases/cosmology/domain" silently returning "".
+    # Both layouts must serve both requests: <agent>.SKILL.md per agent (old)
+    # and domain.SKILL.md for all (new), so each falls back to the other.
     if not os.path.isfile(full):
         parts = rel_path.split("/")
         if len(parts) == 3 and parts[0] == "use_cases":
@@ -152,17 +145,9 @@ async def _env_knowledge(env: str, agent_name: str, enabled: bool = True) -> str
 
 
 # __ Transport-error retry _____________________________________________________
-#
-# A dropped HTTP response is not a bad answer: the model never finished sending
-# one. The parse loop below retries a response it could not parse, but an
-# exception out of llm.invoke escaped it entirely and killed the run -- a run
-# that had often already done minutes of work.
-#
-# Matching is on the exception CLASS NAME rather than isinstance, for two
-# reasons. This venv has two httpx packages (the normal one and the `httpx2`
-# Academy re-raises through), and a RemoteProtocolError from one is not an
-# instance of the other. And langchain/openai wrap SDK errors in their own
-# types, so the real cause is often one or two links down the chain.
+
+# A dropped response is not a bad answer, so llm.invoke's exceptions are retried
+# too. Matched by class NAME: two httpx packages here, and wrappers hide causes.
 _TRANSPORT_ERROR_NAMES = {
     "RemoteProtocolError",   # peer closed the connection mid-body
     "ReadTimeout",
@@ -250,10 +235,8 @@ async def _invoke_structured(llm, schema, messages, agent_name, retries=5):
             total_tokens=usage["total_tokens"], latency_s=latency_s, attempt=attempt + 1,
         )
 
-        # Why the model stopped, where the gateway says so. With streaming=True
-        # langchain assembles this from the final chunk, and some
-        # OpenAI-compatible gateways omit it entirely -- the brace check below
-        # covers that case without it.
+        # Why the model stopped, where the gateway says so at all -- some omit
+        # it entirely, which the brace check below covers.
         finish = (getattr(response, "response_metadata", None) or {}).get("finish_reason")
 
         if finish == "length":
@@ -267,12 +250,8 @@ async def _invoke_structured(llm, schema, messages, agent_name, retries=5):
 
         match = _re.search(r'\{.*\}', text, _re.DOTALL)
         if not match:
-            # An opening brace with no closing one is a TRUNCATION, not a model
-            # that answered in prose. The regex needs both braces, so a cut-off
-            # object matches nothing and reads exactly like no JSON at all --
-            # which is why a response beginning {"literature_findings": [... was
-            # reported as "no JSON found" on five consecutive attempts while the
-            # actual cause was the output cap.
+            # An opening brace with no closing one is a TRUNCATION: the regex
+            # needs both, so a cut-off object reads as "no JSON found".
             if "{" in text:
                 raise ValueError(
                     f"{agent_name}: the response opens a JSON object and never closes "
@@ -286,9 +265,8 @@ async def _invoke_structured(llm, schema, messages, agent_name, retries=5):
         try:
             return schema.model_validate(_json.loads(match.group(0)))
         except Exception as e:
-            # JSONDecodeError is a ValueError, so the old
-            # `except (_json.JSONDecodeError, Exception)` caught nothing the
-            # bare Exception did not.
+            # JSONDecodeError is a ValueError, so naming it alongside a bare
+            # Exception would add nothing.
             last_err = e
             console.print(f"[yellow][_invoke_structured] attempt {attempt+1}: "
                           f"parse error ({e}), retrying...[/yellow]")

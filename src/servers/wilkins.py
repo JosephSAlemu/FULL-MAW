@@ -73,8 +73,7 @@ class WilkinsServer(Server):
         "server compute it from the config."
     )
 
-    #: The config is YAML, so the base class's Python syntax check does not
-    #: apply and WORKFLOW_CHECKS would be looking for the wrong things.
+    #: The config is YAML, so the base class's Python checks do not apply;
     #: _check_config does the structural review instead.
     WORKFLOW_CHECKS = ()
 
@@ -86,21 +85,13 @@ class WilkinsServer(Server):
 
     # __ LowFive ______________________________________________________________
 
-    #: The two variables that decide whether this is an in situ workflow or a
-    #: set of programs writing files to disk. Wilkins' Spack package sets them;
-    #: a manual install requires setting them by hand.
+    #: These decide in situ vs. programs writing files to disk. The Spack
+    #: package sets them; a manual install needs them set by hand.
     VOL_CONNECTOR_VAR = "HDF5_VOL_CONNECTOR"
     PLUGIN_PATH_VAR = "HDF5_PLUGIN_PATH"
 
-    #: Generated modules this engine needs, in load order. Produced by
-    #: `spack -e spack_mpi module tcl refresh`.
-    #:
-    #: ALL THREE, not just wilkins. py-mpi4py and py-h5py are SIBLING root
-    #: specs, not dependencies of wilkins, so `autoload: direct` on the wilkins
-    #: module never brings them -- and wilkins-master.py does
-    #: `from mpi4py import MPI`, so the driver dies on import without it.
-    #: Missing ones are skipped, so a site that supplies them another way
-    #: (an MPI-built h5py already on PYTHONPATH) still works.
+    #: ALL THREE, in load order: py-mpi4py and py-h5py are sibling root specs
+    #: that `autoload: direct` never brings. Missing ones are skipped.
     MODULE_PACKAGES = ("wilkins", "py-mpi4py", "py-h5py")
 
     #: The one that decides whether this engine is available at all.
@@ -220,9 +211,8 @@ class WilkinsServer(Server):
                 f"for the plugin named by {self.VOL_CONNECTOR_VAR}."
             )
         else:
-            # Each entry checked for a plugin, not just for existing: a stale
-            # path from another install resolves to nothing and HDF5 reports
-            # that as "connector not found" rather than as a bad path.
+            # Checked for a plugin, not just for existing: a stale path reads
+            # as HDF5's "connector not found" rather than as a bad path.
             found = []
             for entry in plugin_path.split(":"):
                 if not entry or not os.path.isdir(entry):
@@ -367,9 +357,8 @@ class WilkinsServer(Server):
             "bytes": len(content.encode()),
         }
         if parse_error:
-            # Not a rejection: a config that does not parse is still on disk
-            # and still editable, and rejecting it would leave the agent with
-            # nothing to read back and fix.
+            # Not a rejection: an unparseable config is still on disk and
+            # editable, and rejecting it leaves nothing to read back and fix.
             payload["parse_error"] = parse_error
             payload["warnings"] = [
                 "This file is not valid YAML, so the server could not check it "
@@ -471,9 +460,8 @@ class WilkinsServer(Server):
                             continue
                         bucket.setdefault(f"{fname}{dset.get('name', '')}",
                                           []).append(i)
-                        # Omitting BOTH is fine -- Wilkins defaults metadata to 1
-                        # and passthru to 0, i.e. in-memory. Only an explicit
-                        # 0/0 is wrong, and upstream makes that a hard error.
+                        # Omitting both is fine (defaults 1/0, in-memory);
+                        # only an explicit 0/0 is a hard error upstream.
                         if (str(dset.get("metadata", 1)) == "0"
                                 and str(dset.get("passthru", 0)) == "0"):
                             notes.append(
@@ -491,13 +479,8 @@ class WilkinsServer(Server):
                                 f"memory wins and passthru is ignored."
                             )
 
-        # An inport nothing produces is a real defect: with metadata it is a
-        # hard error naming the port, and with passthru it silently degrades to
-        # plain file I/O that transports nothing.
-        #
-        # Matched with fnmatch in BOTH directions, because Wilkins matches
-        # globs: a literal inport "outfile.h5" IS produced by an outport
-        # "*.h5". Comparing the key strings alone reported that as unproduced.
+        # An unproduced inport is a hard error with metadata and silent file
+        # I/O with passthru. fnmatch BOTH ways: "*.h5" does produce "out.h5".
         from fnmatch import fnmatch
 
         for key, consumers in ins.items():
@@ -525,8 +508,7 @@ class WilkinsServer(Server):
             return local
         found = shutil.which("wilkins-master.py")
         # Returned by name even when not found, so the failure is mpirun's
-        # "No such file" naming the driver rather than a server error that
-        # looks like a config problem.
+        # "No such file" rather than a server error that reads as config.
         return found or "wilkins-master.py"
 
     def launch_command(self, workflow_path: str, args: list[str], ranks: int) -> list[str]:
@@ -552,9 +534,8 @@ class WilkinsServer(Server):
         command = [self.mpi_launcher, "-n", str(total), "-l",
                    self.python, "-u", self.driver, workflow_path, *args]
 
-        # The module load is shell and the launcher is argv, so they are joined
-        # through `bash -lc`. This is what keeps the core environment MPI-free:
-        # Wilkins and its MPI arrive here, per run, and nowhere else.
+        # Shell module load + argv launcher, joined through `bash -lc`. This
+        # is what keeps the core environment MPI-free.
         prelude = self.module_prelude()
         if prelude:
             return ["bash", "-lc",

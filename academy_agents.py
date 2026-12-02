@@ -1,113 +1,46 @@
 """
 Academy Approach -- Multi-Agent Workflow (Academy Runtime)
 
-Every agent (orchestrator / planner / installer / explorer) is an Academy
-agent behind an exchange, coordinated by an Academy Manager.
+Every agent (orchestrator / planner / installer / explorer) is an Academy agent
+behind an exchange, coordinated by an Academy Manager:
 
-Pipeline:
     orchestrator -> planner -> orchestrator -> installer -> orchestrator
     -> installer -> orchestrator -> explorer -> orchestrator -> end
 
-Environments
-------------
-Every --env is started the same way, with the Python CLI. On LCRC, source
-`spack env activate .` first, from the repo root; it sets MAW_PYTHON and the non-MPI
-library paths. It
-configures no MPI: a task loads the module its own tool needs.
+Environments (--env). On LCRC, `spack env activate .` from the repo root first;
+it sets MAW_PYTHON and the non-MPI library paths, and configures no MPI -- each
+task loads the module its own tool needs.
 
-    --env local       every agent in this process's event loop, on this
-                      machine.
+    local       every agent in this process, on this machine.
+    hpc         every agent in this process, inside a `qsub -I` job you already
+                hold. Nothing is submitted.
+    multi-node  Orchestrator/Planner/Installer here; the Explorer on the first
+                node of a PBS job this script submits. Its output and trace go
+                to runs/<run_id>_explorer.{log,_trace.jsonl} on the shared
+                filesystem, and this process prints the log as it grows.
 
-    --env hpc         every agent in this process's event loop, inside a PBS
-                      job you already hold -- start one with `qsub -I`, then
-                      run this on its compute node. Nothing is submitted.
+The three LLM-bound agents never go to a compute node: one reserved for them is
+one reserved to idle. There is no MPIExecutor because the Explorer submits to no
+executor -- it drives an MCP server under src/servers/, and the generated
+workflow builds its own Config and mpirun line.
 
-    --env multi-node  Orchestrator, Planner and Installer in this process;
-                      the Explorer on the first node of a <nodes>-node PBS job
-                      this script submits. That node's worker_init activates the
-                      same Spack environment.
+The multi-node chunk: --nodes sets select, --ranks sets mpiprocs, and ncpus is
+always CORES_PER_NODE (whole nodes -- parsl's template emits an ncpus whatever
+happens, and LCRC bills a whole node per chunk regardless). Both flags are
+optional, defaulting to select=1 and no mpiprocs (one rank per node).
 
-All output appears in the terminal you ran this from, in every mode. Under
-local and hpc the Explorer prints there directly. Under multi-node it is in
-another process on another node, so it writes runs/<run_id>_explorer.log
-on the shared filesystem and this process prints that file as it grows.
-Its tracer events go to runs/<run_id>_explorer_trace.jsonl for the same
-reason: that process's tracer is not this one's. In local and hpc all four
-agents share the tracer main() saves, so every event lands in the run
-trace directly.
-
-The Orchestrator, Planner and Installer never go to a compute node in any
-mode: all three are LLM-latency bound, so a node reserved for any of them
-is a node reserved to idle.
-
-Why there is no MPIExecutor
----------------------------
-The Explorer never submits tasks to a Parsl executor. It talks to a server
-under src/servers/ over MCP stdio, and that server's whole job is to write the
-files the Explorer generates and then launch the workflow file once. Under
---engine parsl the workflow file builds its own Config and calls parsl.load()
-itself, and its MPI ranks come from the mpirun string inside a @bash_app in
-that file. An MPIExecutor here would reserve an allocation nothing ever
-submits to.
-
-What the multi-node block asks PBS for
---------------------------------------
-Each flag moves exactly one number and nothing else. --nodes sets select,
---ranks sets mpiprocs, and neither one touches ncpus: that is pinned to
-CORES_PER_NODE, the fixed size of a compute node on this machine, so every
-chunk asks for whole nodes. Both flags are optional:
-
-    neither                 select=1:ncpus=128
-    --nodes N               select=N:ncpus=128
-    --nodes N --ranks R     select=N:ncpus=128:mpiprocs=R
-    --ranks R               select=1:ncpus=128:mpiprocs=R
-
-ncpus is there because parsl's template emits it unconditionally -- there is
-no way to submit a chunk without one -- so the only choice is what it says.
-Whole nodes, because LCRC bills a whole node per chunk however few cores are
-requested, and because Improv's own default is 128: a smaller ncpus asks for
-LESS than the site default and can confine the ranks mpiprocs advertises to
-that many cores.
-
-An unspecified --nodes is a one-node allocation, never select=0, which PBS
-rejects. An unspecified --ranks leaves mpiprocs off the chunk entirely, and
-PBS then writes one node-list line per node: the nodes x 1 shape, which is
-still a usable (if narrow) MPI world and which get_resources reports
-accurately.
-
-mpiprocs goes in through select_options rather than any dedicated parameter
-because the provider has none for it, and it cannot carry an ncpus of its own:
-two of the same resource in one chunk makes qsub reject the job outright, and
-the template's ncpus (from cpus_per_node) is already that one.
-
-The block is exactly --nodes wide -- there is no spare node; see the note
-above make_config.
-
-Why the multi-node block uses SingleNodeLauncher
-------------------------------------------------
-Deliberately. It puts exactly one worker pool on the allocation's head
-node, which is where $PBS_NODEFILE is valid and readable and where
-get_resources can see nnodes/nodelist. The remaining nodes are reserved
-by PBS but untouched by Parsl, so the generated workflow's mpirun owns
-them outright -- all of them, as one MPI world.
-
-MpiExecLauncher would be wrong here twice over: it would start a pool on
-every node (one worker per node for a single agent), and pools on non-head nodes
-may not be able to read $PBS_NODEFILE, which lives in the head node's
-local spool directory.
+SingleNodeLauncher is deliberate: one worker pool on the head node, where
+$PBS_NODEFILE is readable, leaving the other nodes to the workflow's own mpirun
+as one MPI world. MpiExecLauncher would start a pool per node, and non-head
+pools may not be able to read $PBS_NODEFILE at all.
 
 Usage:
     python academy_agents.py --paper 1 --combination b --env local --goal "..."
 
-    # inside `qsub -I ...`
-    spack env activate .
+    # inside `qsub -I ...`, after `spack env activate .`
     python academy_agents.py --paper 1 --combination b --env hpc --goal "..."
 
-    # from a login node; submits the Explorer's job itself.
-    # --nodes and --ranks are both optional: omitting --nodes asks for one
-    # node, omitting --ranks leaves mpiprocs off the chunk (one rank per node).
-    # Neither flag touches ncpus -- the chunk always asks for a whole node.
-    spack env activate .
+    # from a login node; submits the Explorer's job itself
     python academy_agents.py --paper 1 --combination b --env multi-node \\
         --nodes 2 --ranks 4 --goal "..."
 """
@@ -121,31 +54,8 @@ import shutil
 import sys
 from datetime import datetime
 
-# ---------------------------------------------------------------------
-#  src/ on sys.path, BEFORE any local import below.
-#
-#  Python puts the main script's own directory on sys.path -- the repo root
-#  for this file -- but not src/. So `from agents import ...` fails here
-#  unless something else already exported PYTHONPATH.
-#
-#  maw.env does export it on `spack env activate`, and make_worker_init
-#  exports it for the PBS workers. Relying on either would make the entry
-#  point refuse to start outside an activated environment, so it is done
-#  here as well; sys.path entries are deduplicated by the check below.
-#
-#  WHY NOT `from src.agents import ...` instead. Because the modules inside
-#  src/ import each other WITHOUT the prefix (`from states import`,
-#  `from tracing.trace_logger import tracer`), and mixing the two spellings
-#  makes `src.tracing.trace_logger` and `tracing.trace_logger` two distinct
-#  module objects with two `tracer` singletons. That is not a hypothetical:
-#  this file used the `src.` prefix for the tracer while the agents used the
-#  bare one, so the agents logged into one object while reset(), start_run(),
-#  get_summary() and save() ran against another -- and every run summary came
-#  out with no agents, no routing path and zero tool calls. `mcp_explorer`
-#  has the same shape, with `_mcp_session` as a module global.
-#
-#  One spelling everywhere, and the path set up to make it resolve.
-# ---------------------------------------------------------------------
+# src/ on sys.path BEFORE the local imports. Never `from src.x import`: src/
+# imports itself bare, and two spellings gave the tracer two singletons.
 _REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
 for _p in (_REPO_ROOT, os.path.join(_REPO_ROOT, "src")):
     if _p not in sys.path:
@@ -186,18 +96,8 @@ load_dotenv()
 console = Console()
 
 
-# No spare node. The block is exactly --nodes wide, so the allocation and the
-# MPI application are the same shape: `--nodes 2 --ranks 4` is two nodes with
-# four rank slots each, and $PBS_NODEFILE holds exactly the eight lines the
-# workflow's mpiexec may use.
-#
-# There used to be one extra node on top, which made the allocation one node
-# wider than the application. That meant $PBS_NODEFILE -- and therefore
-# get_resources -- reported a shape the agent was told, in prose, to disbelieve:
-# nnodes=3 for a 2x4 run. Sizing `--map-by ppr:N:node` from a number the prompt
-# says to ignore is a trap, and the Explorer's own worker pool needs well under
-# one core while it waits on LLM turns, so the node it was being given mostly
-# sat idle.
+# No spare node: the block is exactly --nodes wide, so $PBS_NODEFILE and
+# get_resources report the same shape the agent was told in prose.
 
 
 # __ Helpers ___________________________________________________________________
@@ -415,62 +315,36 @@ def make_worker_init(run_dir: Path, engine: str = "parsl") -> str:
 
     prelude = ['[ -z "$(type -t module)" ] && source /etc/profile.d/modules.sh']
 
-    # START WITH NOTHING LOADED. A module inherited from the submitting shell,
-    # or loaded by the site default, is an MPI (and a compiler) that nothing in
-    # this run asked for -- and it is inherited by every task the Explorer
-    # launches, including the ones that want a different module or none at all.
-    # Each task loads what it needs in its own command string, so the worker
-    # itself should hold nothing.
-    #
-    # `|| true` because purge on a shell with no modules loaded is an error on
-    # some lmod builds, and that must not take the block down.
+    # START WITH NOTHING LOADED: an inherited module is an MPI no task asked
+    # for, and every task inherits it. `|| true` -- some lmod builds error here.
     prelude.append("module purge 2>/dev/null || true")
 
     if HPC_MODULES:
-        # Empty by default -- see consts.py. If something here ever genuinely
-        # needs a module in the WORKER environment, it goes in that constant.
-        # An MPI never does.
+        # Empty by default -- see consts.py. A module needed in the WORKER
+        # environment goes in that constant; an MPI never does.
         prelude.append(f"module load {HPC_MODULES}")
 
-    # `spack` is a shell function, like `module`, and the `module purge`
-    # above may have removed whatever defined it. Nothing inside Spack can
-    # source Spack, so this is the one line that has to be shell.
+    # `spack` is a shell function the purge above may have removed, and
+    # nothing inside Spack can source Spack -- so this line has to be shell.
     if SPACK_SETUP_PATH:
         prelude.append(f"source {SPACK_SETUP_PATH}")
 
     prelude += [
-        # `spack env activate` runs maw.env's setup_run_environment, which
-        # sets CC/CXX, JAVA_HOME, COMPSS_HOME, MAW_PYTHON,
-        # LD_LIBRARY_PATH, MODULEPATH and the PMI scrub. That is
-        # the whole of what an activate script would have done.
-        #
-        # No separate venv activation line: maw.env sets VIRTUAL_ENV and
-        # puts venv3/bin first on PATH, so activating the environment
-        # activates the venv too. A `source venv3/bin/activate` here would
-        # only fight it for PATH order.
+        # Activation runs maw.env's setup_run_environment and puts venv3/bin
+        # first on PATH, so there is no separate venv line to add.
         f"spack env activate {SPACK_ENV_PATH}",
         "spack load openjdk",
         f"cd {run_dir}",
         f"export PYTHONPATH={PROJECT_DIR}:{SRC_DIR}:$PYTHONPATH",
-        # Where the MCP server writes and runs. Exported here rather than left
-        # to the environment because run_dir is a per-run decision made in THIS
-        # process (work/run0, possibly rotated aside first). Everything else the
-        # servers need comes from maw.env on activation, which exports no MPI
-        # launcher: a task loads its own.
+        # Where the MCP server writes and runs: a per-run decision made in THIS
+        # process, so it is exported rather than read from the environment.
         f"export MAW_REPO_ROOT={PROJECT_DIR}",
         f"export MAW_WORK_DIR={run_dir}",
         f"export MAW_DATA_DIR={DATA_PATH}",
     ]
 
-    # No engine-specific tail, and `engine` is accepted only so the call sites
-    # need not care. There used to be one branch per engine here, each exporting
-    # a library path from a constant in common.consts; those constants are gone,
-    # and the Spack environment -- activated three lines up, on this node --
-    # is now the single place the environment for any engine is built. The
-    # per-task MPI still is not built here: the agent writes the domain's
-    # `module load` into the task's own command string, per
-    # knowledge/lcrc.SKILL.md, which is why this prelude holds no MPI module
-    # and no LD_LIBRARY_PATH.
+    # No engine-specific tail: the Spack environment above is the one place any
+    # engine's is built. `engine` is accepted so the call sites need not care.
     return "; ".join(prelude)
 
 
@@ -531,26 +405,15 @@ def user_input():
     if args.nodes < 0 or args.ranks < 0:
         parser.error("--nodes and --ranks cannot be negative")
 
-    # Neither flag is required. An unspecified --nodes becomes one node, so the
-    # block is select=1 -- a qsub for select=0 is rejected by PBS, and there is
-    # nothing to submit for zero nodes anyway. An unspecified --ranks stays 0
-    # and means "no mpiprocs on the chunk"; make_config and make_state both
-    # read that as the nodes x 1 shape PBS defaults to. Neither flag is
-    # allowed to influence ncpus, in any combination: see make_config.
+    # Neither flag is required: unspecified --nodes becomes 1 (PBS rejects
+    # select=0), and --ranks stays 0, read downstream as nodes x 1.
     if args.env == "multi-node" and args.nodes < 1:
         args.nodes = 1
     if args.env == "multi-node" and not os.getenv("PBS_ACCOUNT"):
         parser.error("--env multi-node needs PBS_ACCOUNT set (in .env or the environment)")
 
-    # --env hpc asserts "I am already inside a PBS job". Checked here, because
-    # the only other thing that notices is the Explorer's get_resources -- and
-    # by then the planner and installer have each run a full LLM session and
-    # several minutes have passed, for a run that cannot place a single MPI
-    # rank. One observed run spent 455 seconds and three planner passes to
-    # arrive at "there is no allocation".
-    #
-    # PBS_JOBID and not PBS_ACCOUNT: the account says which project to charge,
-    # which a login shell has too. PBS_JOBID is set by PBS only inside a job.
+    # Checked here, not by get_resources: by then two LLM sessions have run for
+    # nothing. PBS_JOBID, not PBS_ACCOUNT -- a login shell has the account too.
     if args.env == "hpc" and not os.getenv("PBS_JOBID"):
         parser.error(
             "--env hpc means 'inside a PBS job I already hold', but PBS_JOBID is "
@@ -720,21 +583,15 @@ def make_config(nodes: int, ranks: int, run_dir: Path, engine: str = "parsl") ->
     MCP server writes -- MAW_WORK_DIR is exported to the same path by
     make_worker_init -- so no worker's cwd can affect it.
     """
-    # mpiprocs, and only mpiprocs. Omitted when --ranks was not given, which
-    # leaves select_options at the provider's default of "" and the chunk
-    # without an mpiprocs at all. No cpus_per_node in either branch: ncpus is
-    # not --ranks' to set, and is passed once, below, as the node size.
+    # mpiprocs, and only mpiprocs: omitted when --ranks was not given. No
+    # cpus_per_node in either branch -- ncpus is passed once, below.
     rank_options = {}
     if ranks >= 1:
         rank_options["select_options"] = f"mpiprocs={ranks}"
 
     return Config(
-        # Parsl's own scratch (block logs, submit scripts, interchange
-        # logs) is pinned here rather than left to default to ./runinfo in
-        # whatever directory this was launched from. It must stay OUT of
-        # work/run0: the Explorer walks work/ to build the artifact manifest
-        # and the run digest, and Parsl's log tree would bury the real
-        # outputs in both.
+        # Pinned, not left to ./runinfo, and OUT of work/run0: the Explorer
+        # walks work/ for the manifest, and this tree would bury the outputs.
         run_dir=str(run_dir / "runinfo"),
         executors=[
             # allocation this block holds.
@@ -747,12 +604,8 @@ def make_config(nodes: int, ranks: int, run_dir: Path, engine: str = "parsl") ->
                     worker_init=make_worker_init(run_dir, engine),
                     launcher=SingleNodeLauncher(),
                     nodes_per_block=nodes,
-                    # Whole nodes, from the machine's own geometry -- not from
-                    # --nodes or --ranks, neither of which may move it. Parsl's
-                    # template emits an ncpus whatever happens, and a chunk
-                    # asking for fewer cores than Improv's 128-per-node default
-                    # buys nothing (LCRC bills the whole node regardless) while
-                    # risking ranks confined to the cores it named.
+                    # Whole nodes, from the machine's geometry, not either
+                    # flag: LCRC bills a whole node per chunk regardless.
                     cpus_per_node=CORES_PER_NODE,
                     **rank_options,
                     walltime=DEFAULT_WALLTIME,
@@ -768,11 +621,8 @@ def make_config(nodes: int, ranks: int, run_dir: Path, engine: str = "parsl") ->
 
 def make_state(args, inputs) -> AgentState:
     multi_node = args.env == "multi-node"
-    # What the submitted allocation actually looks like. --ranks unspecified
-    # (0) puts no mpiprocs on the chunk, and PBS then writes one node-list line
-    # per node -- so the shape the Explorer sees, and the shape get_resources
-    # reports, is nodes x 1. Telling the agent 0 ranks would both be wrong and
-    # fall through to "no MPI capacity" in mcp_explorer's context block.
+    # The shape the allocation really has: with no mpiprocs PBS writes one
+    # node-list line per node, so an unspecified --ranks is nodes x 1, not 0.
     ranks_per_node = inputs.ranks if inputs.ranks >= 1 else 1
     return AgentState(
         messages=[],
@@ -795,11 +645,8 @@ def make_state(args, inputs) -> AgentState:
         installer_revisions=0,
         explorer_revisions=0,
         engine=args.engine,
-        # The agents see "hpc" for multi-node too. Both modes are LCRC under
-        # PBS, so the environment knowledge is the same, and the Planner and
-        # Orchestrator look it up by this key -- an unknown value falls back
-        # to knowledge/local, which would tell them there is no PBS and no
-        # multi-node MPI. The run metadata still records the real --env.
+        # "hpc" for multi-node too: both are LCRC under PBS, and an unknown
+        # key falls back to knowledge/local, which denies PBS exists.
         env="hpc" if multi_node else args.env,
         condition=args.condition,
         domain=inputs.domain,
@@ -808,9 +655,8 @@ def make_state(args, inputs) -> AgentState:
         reported_issue="",
         skill_recommendations=[],
         skill_edits_applied=False,
-        # Capacity of the allocation this script submits; only multi-node has
-        # one. Under hpc the Explorer reads the allocation you hold from PBS
-        # itself via get_resources, so these stay 0 and are not shown to it.
+        # Capacity of the allocation this script submits -- multi-node only.
+        # Under hpc the Explorer reads PBS itself through get_resources.
         mpi_nodes=inputs.nodes if multi_node else 0,
         mpi_ranks_per_node=ranks_per_node if multi_node else 0,
         mpi_slots=inputs.nodes * ranks_per_node if multi_node else 0,
@@ -904,12 +750,8 @@ async def run_workflow(args, inputs, run_log_path: str) -> dict:
     if args.env == "multi-node":
         return await run_multi_node(inputs, initial_state, run_log_path)
 
-    # local and hpc: every agent in this process's event loop, no DFK, no
-    # job submitted. LocalExchangeFactory is correct precisely because
-    # nothing leaves the process. The Explorer prints straight to this
-    # terminal and shares this tracer, so it needs neither a log file nor a
-    # trace file. Under hpc this process is already on a compute node
-    # inside your qsub -I allocation, and the Explorer sees it through PBS.
+    # local and hpc: every agent in this event loop, no DFK and no job
+    # submitted, so the Explorer shares this terminal and this tracer.
     async with await Manager.from_exchange_factory(
         factory=LocalExchangeFactory(),
         executors=None,
@@ -958,14 +800,8 @@ async def run_multi_node(inputs, initial_state, run_log_path: str) -> dict:
 
     dfk = parsl.load(make_config(inputs.nodes, inputs.ranks, run_dir, inputs.engine))
     follower = asyncio.create_task(follow(explorer_log, "[explorer]"))
-    # HttpExchangeFactory, not LocalExchangeFactory: the local exchange only
-    # passes messages within one process, and the Explorer is on another node.
-    #
-    # No argument means Academy's default hosted exchange, which is what this
-    # runs against. ACADEMY_EXCHANGE_URL only exists to point at a different
-    # one (a self-hosted exchange, say) without editing this file; unset, the
-    # call is identical to HttpExchangeFactory(). Printed either way so the
-    # run log records which exchange the agents actually used.
+    # Http, not Local: the local exchange passes messages within one process
+    # and the Explorer is on another node. No argument = Academy's hosted one.
     exchange_url = os.getenv("ACADEMY_EXCHANGE_URL", "")
     factory = HttpExchangeFactory(exchange_url) if exchange_url else HttpExchangeFactory()
     console.print(f"[dim]Exchange:       {exchange_url or 'Academy default'}[/dim]")
@@ -977,9 +813,8 @@ async def run_multi_node(inputs, initial_state, run_log_path: str) -> dict:
                 "explorer": ParslPoolExecutor(dfk=dfk, executors=["Explorer"]),
             },
         ) as manager:
-            # Returns once the agent is submitted, not once it is running:
-            # the PBS job queues while the Planner and Installer work, and
-            # the first explorer() call is what waits for it.
+            # Returns once submitted, not once running: the job queues while
+            # the Planner and Installer work, and the first call waits on it.
             explorer = await manager.launch(
                 Explorer,
                 name="explorer",
@@ -1028,9 +863,8 @@ async def run_agents(manager, explorer, initial_state, run_log_path) -> dict:
     final_state = await orchestrator.agentic_workflow()
     console.print("[dim cyan][academy] orchestrator finished.[/dim cyan]")
 
-    # The explorer's end-of-run verification runs here, once, against the
-    # finished state -- not inside the explorer, which the orchestrator can
-    # route back to several times.
+    # Once, against the finished state -- not inside the explorer, which the
+    # orchestrator can route back to several times.
     review = await post_run_review(
         {**(final_state or {}), "run_log": run_log_path}
     )
@@ -1091,9 +925,8 @@ def main():
     final_state = {}
     try:
         final_state = asyncio.run(run_workflow(args, inputs, run_log_path)) or {}
-        # The explorer's end-of-run verification is what says whether the
-        # result was usable; the graph completing only means the agents
-        # stopped.
+        # The verification says whether the result was usable; the graph
+        # completing only means the agents stopped.
         verified = getattr(tracer.run_metadata, "user_verified", None)
         tracer.finalize_run("completed" if verified is not False else "failed")
     except Exception as e:
