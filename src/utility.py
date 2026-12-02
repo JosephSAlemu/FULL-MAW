@@ -86,7 +86,10 @@ async def _list_skills(folder: str) -> list:
         if os.path.isdir(os.path.join(d, name)):
             results.append(name)
         elif name.endswith(".SKILL.md"):
-            results.append(os.path.splitext(name)[0])
+            # splitext strips only ".md", leaving "parsl.SKILL" -- which matched
+            # no engine name, so every `engine in _list_skills("systems")` gate
+            # was silently False and the engine index was never emitted.
+            results.append(name[: -len(".SKILL.md")])
     return results
 
 

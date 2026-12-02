@@ -48,6 +48,33 @@ PDF_MAX_CHARS = int(os.getenv("MAW_PDF_MAX_CHARS", "120000"))
 #: and explorer only; the installer is corrected with a list instead.
 MAX_REVISIONS = int(os.getenv("MAW_MAX_REVISIONS", "1"))
 
+#: The step fixes the forward route; only revisions are the model's, one per
+#: agent. Explorer revisions are for a MISSING OUTPUT alone.
+_FORWARD = {
+    AgentSteps.START: "planner",
+    AgentSteps.PLANNER_COMPLETE: "installer",
+    AgentSteps.INSTALLER_REQUIREMENTS_PENDING_APPROVAL: "installer",
+    AgentSteps.INSTALLER_COMPLETE: "explorer",
+    AgentSteps.EXPLORER_COMPLETE: "end",
+}
+
+#: step -> (agent it may be sent back to, the counter that caps it)
+_REVISABLE = {
+    AgentSteps.PLANNER_COMPLETE:  ("planner",  "planner_revisions"),
+    AgentSteps.EXPLORER_COMPLETE: ("explorer", "explorer_revisions"),
+}
+
+#: Which sections of the orchestrator's system prompt each step actually reads.
+#: Every section is thousands of tokens, so a step loads only what it reviews:
+#: the engine skill lands on PLANNER_COMPLETE alone, the one step that checks
+#: tasks against engine constructs, and the environment knowledge with it.
+#: The other two steps read the domain skill (its package list, its Outputs).
+_CONTEXT = {
+    AgentSteps.PLANNER_COMPLETE:                       {"env", "domain", "engine"},
+    AgentSteps.INSTALLER_REQUIREMENTS_PENDING_APPROVAL: {"domain"},
+    AgentSteps.EXPLORER_COMPLETE:                      {"domain"},
+}
+
 
 def _extract_pdf_text(pdf_path: str) -> str:
     """Extract and cache a paper's text, keyed on (path, mtime, size).
@@ -627,13 +654,53 @@ class Orchestrator(Agent):
             rev_str = " | ".join(f"{k}: {v}" for k, v in revisions.items() if v > 0)
             console.print(f"[dim yellow][orchestrator] revision counts -- {rev_str}[/dim yellow]")
 
+        # ---- NO DECISION TO MAKE: do not call the model at all ------------
+        # _CONTEXT holds exactly the steps where something the model returns is
+        # read. From any other step the forward route is fixed, the step is not
+        # revisable, and `feedback` is cleared on a forward step -- so every
+        # field comes back only to be discarded. On run 20261202_140954 the
+        # three such calls (start x2, installer_complete) cost 50,558 input
+        # tokens, 51% of the orchestrator's total, and 23.4s of wall clock to
+        # change nothing. Route and move on.
+        # .value, not the member: f-formatting a str Enum yields
+        # "AgentSteps.PLANNER_COMPLETE", which matches no literal in the prompt.
+        _step_raw = state.get("current_step")
+        _step_now = getattr(_step_raw, "value", _step_raw) or ""
+        if _step_raw not in _CONTEXT:
+            _fwd = _FORWARD.get(_step_raw, "end")
+            _why = ("forward route fixed by the step and no revision available "
+                    "from here, so no model call was made")
+            console.print(f"[dim cyan][orchestrator] {_step_now} -> {_fwd} "
+                          f"(fixed route, no model call)[/dim cyan]")
+            _upd = {
+                "next":                  _fwd,
+                "orchestrator_feedback": "",
+                # Carried through untouched: the approval step is the only one
+                # that may change these, and it is not this step.
+                "requirements_approved": state.get("requirements_approved", False),
+                "requirements_override": state.get("requirements_override") or [],
+                "current_step":          f"orchestrator_routed_to_{_fwd}",
+            }
+            if self.run_log:
+                with open(self.run_log, "a") as _lf:
+                    _lf.write(json.dumps({
+                        "ts":         datetime.now().isoformat(),
+                        "from_step":  _step_now,
+                        "routing_to": _fwd,
+                        "revisions":  revisions,
+                        "feedback":   "",
+                        "reasoning":  _why,
+                        "llm_call":   False,
+                    }) + "\n")
+            tracer.log_routing("orchestrator", _fwd, _why, "",
+                               payload_size=len(json.dumps(_upd, default=str)))
+            tracer.log_agent_output("orchestrator", {"next": _fwd, "feedback": ""})
+            tracer.log_agent_end("orchestrator")
+            return _upd
+
         # Stated unconditionally: the warning below fires only once an
         # exploration_log exists, leaving the post-planner review engine-blind.
         _engine = state.get("engine", "parsl")
-        # .value, not the member: f-formatting a str Enum yields
-        # "AgentSteps.PLANNER_COMPLETE", which matches no literal in the prompt.
-        _step_now = state.get("current_step", "")
-        _step_now = getattr(_step_now, "value", _step_now)
         parts = [
             f"Goal: {state['goal']}",
             f"Current step: {_step_now}",
@@ -685,31 +752,45 @@ class Orchestrator(Agent):
                     )
                 )
 
-        # system prompt = base skill + env knowledge + skill index + core prompt.
+        # system prompt = base skill + ONLY the sections this step reads.
+        # Each section runs to thousands of tokens and every step used to get
+        # all of them; _CONTEXT narrows that to what the step reviews.
         # condition A: _base comes back empty, so fall back to ORCHESTRATOR_SYSTEM_PROMPT_NO_SKILLS
         _enabled = state.get("condition", "B") != "A"
+        _wants = _CONTEXT[_step_raw]
         _base = await _read_skill("agents/orchestrator", "orchestrator", enabled=_enabled)
-        _env_kn = await _env_knowledge(state.get("env", "local"), "orchestrator", enabled=_enabled)
-        _env_section = f"\n\n=== Environment Knowledge ===\n{_env_kn}" if _env_kn else ""
 
-        # Same as the planner: --domain fixes the use case, which also removes
-        # a second START call that only loaded the skill it just asked for.
+        _env_section = ""
+        if "env" in _wants:
+            _env_kn = await _env_knowledge(state.get("env", "local"), "orchestrator",
+                                           enabled=_enabled)
+            _env_section = f"\n\n=== Environment Knowledge ===\n{_env_kn}" if _env_kn else ""
+
         _domain = state.get("domain", "")
-        _domain_skill = await _resolve_use_case_skill(_domain, "orchestrator", enabled=_enabled)
-        _domain_section = (f"\n\n=== Domain Skill ({_domain}) ===\n{_domain_skill}"
-                           if _domain_skill else "")
+        _domain_section = ""
+        if "domain" in _wants:
+            _domain_skill = await _resolve_use_case_skill(_domain, "orchestrator",
+                                                          enabled=_enabled)
+            _domain_section = (f"\n\n=== Domain Skill ({_domain}) ===\n{_domain_skill}"
+                               if _domain_skill else "")
+
+        # Injected, not requested. Asking for it through skill_requests cost a
+        # whole throwaway call to name a skill --engine already fixes, and it
+        # arrived at START where nothing reads it, then was gone again by the
+        # task review that needs it.
+        _engine_section = ""
+        if "engine" in _wants and _engine in await _list_skills("systems"):
+            _engine_skill = await _read_skill(f"systems/{_engine}", "orchestrator",
+                                              enabled=_enabled)
+            _engine_section = (f"\n\n=== Engine Skill ({_engine}) ===\n{_engine_skill}"
+                               if _engine_skill else "")
 
         if _base:
-            _sys = await _list_skills("systems")
-            _index = ((f"\n\nWorkflow engine for this run: {_engine} (fixed by --engine)."
-                       f"\n  Request \"systems/{_engine}\" in skill_requests for its"
-                       f" details. No other engine skill is available to you.")
-                      if _engine in _sys else "")
-            _sys_prompt = (_base + _env_section + _domain_section + _index
+            _sys_prompt = (_base + _env_section + _domain_section + _engine_section
                            + "\n\n---\n\n" + ORCHESTRATOR_SYSTEM_PROMPT + "\n\n" + PROJECT_LAYOUT)
         else:
             _sys_prompt = (ORCHESTRATOR_SYSTEM_PROMPT_NO_SKILLS + _env_section
-                           + _domain_section + "\n\n" + PROJECT_LAYOUT)
+                           + _domain_section + _engine_section + "\n\n" + PROJECT_LAYOUT)
         _human = "\n\n".join(parts)
 
         result: OrchestratorOutput = await _invoke_structured(self.model, OrchestratorOutput, [
@@ -717,45 +798,18 @@ class Orchestrator(Agent):
             HumanMessage(content=_human),
         ], "orchestrator")
 
-        # Two-pass: if sub-skills requested, load them and re-invoke once
-        _reqs = [r for r in result.skill_requests if not r.startswith("use_cases/")]
-        if len(_reqs) != len(result.skill_requests):
-            console.print("[yellow][orchestrator] ignoring use_cases/* skill request; "
-                          f"domain is fixed to {_domain or '<none>'}[/yellow]")
-        # Same guard for engines -- see the note at `parts` above.
-        _wrong = [r for r in _reqs
-                  if r.startswith("systems/") and r != f"systems/{_engine}"]
-        if _wrong:
-            console.print(f"[yellow][orchestrator] ignoring {_wrong}; engine is fixed "
-                          f"to {_engine}[/yellow]")
-            _reqs = [r for r in _reqs if r not in _wrong]
-        if _reqs:
-            _sub = "\n\n".join(filter(None, [await _read_skill(r, "orchestrator", enabled=_enabled) for r in _reqs]))
-            if _sub:
-                _enriched = _sys_prompt + f"\n\n=== Loaded Skills ===\n{_sub}\n\n(Final pass -- do not set skill_requests.)"
-                result = await _invoke_structured(self.model, OrchestratorOutput, [
-                    SystemMessage(content=_enriched),
-                    HumanMessage(content=_human),
-                ], "orchestrator")
+        # skill_requests is read from the orchestrator no longer. The domain and
+        # the engine are both fixed by flags and are injected above, so the
+        # second pass only ever re-decided with a skill the run could have
+        # supplied up front -- at the price of a full extra call.
+        if result.skill_requests:
+            console.print(f"[dim yellow][orchestrator] ignoring skill_requests "
+                          f"{result.skill_requests}; the domain and engine skills "
+                          f"this step reads are already in context[/dim yellow]")
 
         # ---- ROUTING: FORWARD BY DEFAULT, ONE REVISION EACH ------------
 
-        # The step fixes the forward route; only revisions are the model's, one
-        # per agent. Explorer revisions are for a MISSING OUTPUT alone.
-        _FORWARD = {
-            AgentSteps.START: "planner",
-            AgentSteps.PLANNER_COMPLETE: "installer",
-            AgentSteps.INSTALLER_REQUIREMENTS_PENDING_APPROVAL: "installer",
-            AgentSteps.INSTALLER_COMPLETE: "explorer",
-            AgentSteps.EXPLORER_COMPLETE: "end",
-        }
-        #: step -> (agent it may be sent back to, the counter that caps it)
-        _REVISABLE = {
-            AgentSteps.PLANNER_COMPLETE:  ("planner",  "planner_revisions"),
-            AgentSteps.EXPLORER_COMPLETE: ("explorer", "explorer_revisions"),
-        }
-
-        _step = state.get("current_step")
+        _step = _step_raw
         _asked = result.next
         _forward = _FORWARD.get(_step, "end")
         result.next = _forward

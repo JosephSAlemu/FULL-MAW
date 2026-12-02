@@ -442,7 +442,9 @@ def collect_inputs(args) -> UserInput:
     if args.combination == "a" or args.combination == "b":
         pdf_list = []
 
-        pdfs_path = os.listdir(LITERATURE_PATH)
+        # Sorted: os.listdir returns filesystem order, so --paper 2 could mean a
+        # different paper on another machine -- silently, when run non-interactively.
+        pdfs_path = sorted(os.listdir(LITERATURE_PATH))
         if not pdfs_path:
             exception_message("No PDFs found in the inputs/literature/ folder. Add a paper and try again.")
 

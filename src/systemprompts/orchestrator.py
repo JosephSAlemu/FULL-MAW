@@ -18,8 +18,8 @@ Return ONLY a valid JSON object with exactly these keys:
                          as written.
 - requirements_override: list[str] -- the CORRECTED package list when it does
                          not. Empty means no correction.
-- skill_requests:        list[str] -- skill paths to load. First call only;
-                         empty afterwards.\
+- skill_requests:        list[str] -- always empty. The domain and engine
+                         skills this step reads are already in your context.\
 """
 
 #: Both prompts state the revision budget, because it is the one thing the
