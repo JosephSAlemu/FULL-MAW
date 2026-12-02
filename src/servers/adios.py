@@ -68,9 +68,8 @@ class _AdiosBase(Server):
 
     ENGINE = "adios"
 
-    #: Package name of the generated module for the +mpi build. Produced by
-    #: `spack -e spack_mpi module lmod refresh`, with the MPI in the
-    #: projection, e.g. adios2/2.13.0-openmpi-4.1.7.
+    #: Generated module for the +mpi build, from `spack -e spack_mpi module
+    #: lmod refresh`, e.g. adios2/2.13.0-openmpi-4.1.7.
     MPI_MODULE_PACKAGE = "adios2"
 
     def mpi_module(self) -> str | None:
@@ -157,9 +156,8 @@ class AdiosSstServer(_AdiosBase):
         ),
     )
 
-    #: Substrings that mean the file is trying to use MPI. This build has none,
-    #: so each is a failure the agent can fix before a run rather than an
-    #: import error inside a subprocess.
+    #: Substrings meaning the file wants MPI, which this build has none of --
+    #: reported before the run rather than as an import error in a subprocess.
     MPI_MARKERS = (
         "from mpi4py", "import mpi4py", "MPI.COMM_WORLD", "comm=", "comm =",
     )
@@ -285,9 +283,8 @@ class AdiosSstServer(_AdiosBase):
                 command = [self.python, path,
                            *[str(a) for a in stage.get("args", [])]]
 
-                # Output to files rather than pipes. Several concurrent stages
-                # on pipes deadlock as soon as one fills its buffer, and this
-                # is exactly the case where they all produce output at once.
+                # Files, not pipes: concurrent stages deadlock as soon as one
+                # fills its pipe buffer, which here they all do at once.
                 out_f = open(out_path, "w")
                 err_f = open(err_path, "w")
                 procs.append({
@@ -304,9 +301,8 @@ class AdiosSstServer(_AdiosBase):
                     "stderr_file": err_path,
                 })
 
-            # Wait on all of them against ONE shared deadline: a per-stage
-            # timeout would let a hung writer burn the full timeout and then
-            # let a hung reader burn it again.
+            # ONE shared deadline: per-stage, a hung writer burns the full
+            # timeout and then a hung reader burns it again.
             deadline = started + timeout
             for entry in procs:
                 remaining = max(1, int(deadline - time.time()))
@@ -317,9 +313,8 @@ class AdiosSstServer(_AdiosBase):
                     entry["exit_code"] = -1
                     entry["timed_out"] = True
         finally:
-            # A stage still running when another has already failed has lost
-            # its peer and will never make progress. Kill the group and close
-            # the handles whatever happened.
+            # A stage whose peer has failed will never progress: kill the
+            # group and close the handles whatever happened.
             for entry in procs:
                 if entry["proc"].poll() is None:
                     self._kill_group(entry["proc"])
@@ -441,9 +436,8 @@ class AdiosSstServer(_AdiosBase):
         """
         return self._stream_task("r", name, bp_path, python_code, timeout)
 
-    #: Calls that mean the submitted code used the Stream it was handed. The
-    #: server opened it either way, so a call that never touches it produces an
-    #: empty .bp and exits 0 -- worth reporting rather than discovering later.
+    #: Calls proving the submitted code used the Stream it was handed: code
+    #: that never touches it still produces an empty .bp and exits 0.
     STREAM_USAGE = (".write(", ".read(", ".write_attribute(", ".read_attribute(")
 
     def _stream_task(self, mode: str, name: str, bp_path: str,
@@ -474,9 +468,8 @@ class AdiosSstServer(_AdiosBase):
         os.makedirs(script_dir, exist_ok=True)
         script_path = os.path.join(script_dir, f"{run_id}_{mode}.py")
 
-        # Written to a file and kept, not passed with -c: the generated wrapper
-        # is then inspectable after the run, which is the only way to see what
-        # actually executed when the submitted code is wrong.
+        # A kept file, not -c: the generated wrapper is then inspectable, the
+        # only way to see what actually ran when the code is wrong.
         with open(script_path, "w") as f:
             f.write(self._stream_wrapper(code, resolved_bp, mode))
 
@@ -716,20 +709,10 @@ class AdiosMpmdServer(_AdiosBase):
 
         extra = self.prepare_run(self.work_dir)
 
-        # mpirun exports one environment to all blocks, so a per-block color
-        # cannot be an `-x VAR=value` -- that would be the same value
-        # everywhere. Each block is therefore wrapped in `env VAR=n`, which is
-        # per-argv and launcher-independent: `-x` is Open MPI's spelling,
-        # `--env` is Intel's, and srun uses neither.
-        # EVERY BLOCK must have the +mpi adios2 on its PYTHONPATH, or `import
-        # adios2` finds the serial wheel from venv3 and raises on comm=. The
-        # module is loaded once, in front of the launcher, so all blocks
-        # inherit it -- unlike the per-block colour below, which cannot be
-        # shared.
-        #
-        # `module use` first: the generated tree lives under spack_mpi/, not on
-        # the site MODULEPATH. maw.env prepends it at activation, but a task
-        # command that ran `module purge` has dropped it again.
+        # The +mpi adios2 is loaded once in front of the launcher so every
+        # block inherits it, or `import adios2` finds the serial wheel and
+        # raises on comm=. `module use` first: spack_mpi/ is not on the site
+        # MODULEPATH, and a task's `module purge` drops what maw.env prepended.
         prelude = []
         module = self.mpi_module()
         if module:
@@ -796,9 +779,8 @@ class AdiosMpmdServer(_AdiosBase):
                 problems.append(f"Block {i}: needs either `file` or `exe`.")
                 continue
 
-            # Checked here rather than left to mpirun: a missing program makes
-            # mpirun abort the WHOLE job with a message naming only the first
-            # failure, so the other blocks' problems stay invisible.
+            # Not left to mpirun: a missing program aborts the WHOLE job
+            # naming only the first failure, hiding the other blocks'.
             path = self._resolve_write_path(str(name), must_be_relative=False)
             if not os.path.isfile(path):
                 problems.append(

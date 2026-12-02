@@ -1,6 +1,5 @@
-#: The JSON contract, shared by both prompts below. The behavioural
-#: instructions live in skills/agents/orchestrator.SKILL.md; this is only the
-#: schema, so the two cannot drift on what the fields mean.
+#: The JSON contract, shared by both prompts below. Schema only -- behaviour
+#: lives in skills/agents/orchestrator.SKILL.md.
 _SCHEMA = """\
 Return ONLY a valid JSON object with exactly these keys:
 - reasoning:             str -- what you observed. Goes to the run log and the
