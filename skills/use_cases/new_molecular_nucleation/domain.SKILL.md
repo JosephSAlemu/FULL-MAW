@@ -132,7 +132,6 @@ for the same thing:
 | The animation step reports no frames found | Render the per-frame images before assembling the animation |
 | Re-running a simulation to fix an analysis or image problem | The trajectory already exists. Fix and re-run only the stage that failed |
 | Trying to make LAMMPS write an analysis-friendly format | It cannot; the trajectory format is fixed. Convert it afterwards instead |
-| Every instance fails within seconds at the setup stage, reporting that in.watbox_0 / in.watbox_1 cannot be found, and no simulation starts. | The workflow is pointing at the goal's literal data path instead of the real input folder. Before running, list the input folder and use the exact folder where the in.watbox files were found (inputs/data/). |
 | The final check reports a run as not using 4 MPI ranks, even though LAMMPS ran correctly and wrote all of its frames. | LAMMPS states the rank count in log.lammps on a line of the form '… with 4 MPI tasks x 16 OpenMP threads', followed by the processor grid (for example 2 by 2 by 1). Match the MPI task count only -- the thread count after it is whatever OMP_NUM_THREADS was, so a pattern with a literal '1 OpenMP threads' in it fails every correctly threaded run. Check for that wording instead of guessing a different phrasing, and do not relaunch the simulation because of this check. |
 
 ## OVITO's interface differs between versions

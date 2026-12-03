@@ -1,10 +1,7 @@
 ---
 name: use_cases/<folder_name>/domain
 description: >
-  Reproduce a HACC cosmological N-body result: run the existing HACC simulation, then
-  analyze its halo output and produce a dark-matter density-slice image. Applies
-  whenever the work involves HACC, GenericIO snapshots, FOF/SOD halo catalogs, or "The
-  Last Journey" sample run.
+  Overview of the entire workflow
 ---
 
 # <folder_name> — Domain Skill
