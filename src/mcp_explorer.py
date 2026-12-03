@@ -104,7 +104,8 @@ _SKILLS_ROOT = os.path.join(
 
 # Imported, not duplicated: consts is dependency-free literals, and a second
 # copy of ENV_NOTES drifting is how agents get told about different machines.
-from common.consts import USE_CASE_SKILL_REDIRECTS, ENV_NOTES, adios_variant
+from common.consts import (USE_CASE_SKILL_REDIRECTS, ENV_NOTES, adios_variant,
+                           CORES_PER_NODE)
 
 # Prompts and text constants. Kept in their own module: they are the part that
 # gets edited most often, and this file is the loop that consumes them.
@@ -1193,6 +1194,11 @@ async def _explorer_async(state: dict, engine: str) -> dict:
         if state.get("mpi_slots"):
             # Stated even though get_resources agrees: the LAYOUT matters, and
             # 1x8 and 2x4 are both 8 ranks with different --map-by values.
+            # Cores stated alongside, because ranks on their own read as the
+            # compute budget: a run told "2 ranks total" gave each rank one
+            # thread on one core and left 126 of this node's 128 idle.
+            _cores_per_rank = max(
+                1, CORES_PER_NODE // max(state["mpi_ranks_per_node"], 1))
             context_parts.append(
                 f"MPI capacity: {state['mpi_nodes']} nodes x "
                 f"{state['mpi_ranks_per_node']} ranks per node = "
@@ -1201,7 +1207,15 @@ async def _explorer_async(state: dict, engine: str) -> dict:
                 f"`-np {state['mpi_slots']} --map-by "
                 f"ppr:{state['mpi_ranks_per_node']}:node` -- the ranks-per-node "
                 f"in that layout must equal the allocation's mpiprocs, or the "
-                f"launch fails with 'not enough slots available'."
+                f"launch fails with 'not enough slots available'.\n"
+                f"CPU capacity: each node has {CORES_PER_NODE} cores, so a rank "
+                f"here owns {_cores_per_rank} of them. That is the thread budget: "
+                f"set OMP_NUM_THREADS={_cores_per_rank} and size any `taskset -c` "
+                f"range to {_cores_per_rank} cores. Ranks are not cores -- "
+                f"OMP_NUM_THREADS=1 would run this on "
+                f"{state['mpi_slots']} of {state['mpi_nodes'] * CORES_PER_NODE} "
+                f"cores. A goal asking for \"a single process\" fixes the RANK "
+                f"count at 1; it does not ask for one core."
             )
 
         # condition A never touches skills/ at all, not even to list use_cases/,
