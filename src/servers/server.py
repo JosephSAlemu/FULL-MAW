@@ -506,16 +506,23 @@ class Server(ABC):
         return self._json({"run_id": run_id, **record})
 
     def get_resources(self) -> str:
-        """Compute resources visible to this server: nodes, ranks, launcher.
+        """Compute resources visible to this server: nodes, ranks, cores, launcher.
 
         Call this before writing a workflow that asks for ranks. Under PBS it
         reports the allocation; off a scheduler everything falls back to one
         node and `in_pbs` is false, which means MPI and multi-node work are not
         available no matter what the task list says.
 
+        Ranks are not the compute budget. `ranks_per_node` is how many processes
+        the allocation lists; `cpus_per_node` is how many cores they have between
+        them, and `cores_per_rank` is the quotient. Use `cores_per_rank` for
+        OMP_NUM_THREADS and to size a `taskset` range. Asking for 2 ranks on a
+        128-core node and giving each 1 thread on 1 core leaves 126 cores idle.
+
         Returns:
-            JSON with in_pbs, nnodes, ntasks, ranks_per_node, nodelist, launcher,
-            the work and data directories, and any engine-specific facts
+            JSON with in_pbs, nnodes, ntasks, ranks_per_node, cpus_per_node,
+            cores_per_rank, nodelist, launcher, the work and data directories,
+            and any engine-specific facts
         """
         info = self._detect_resources()
         info.update({
@@ -901,13 +908,24 @@ class Server(ABC):
             ntasks = self._env_int("PBS_NP", 1)
             nodelist = ""
 
+        ranks_per_node = max(1, ntasks // max(nnodes, 1))
+        cpus_per_node = self._node_cores()
+
         info = {
             "in_pbs": in_pbs,
             "nnodes": nnodes,
             "ntasks": ntasks,
-            # The allocation's mpiprocs, from the node file. Not cores: the
-            # chunk's ncpus is a whole node and says nothing about rank layout.
-            "ranks_per_node": max(1, ntasks // max(nnodes, 1)),
+            # The allocation's mpiprocs, from the node file. Ranks, not cores:
+            # a rank with one slot still has a whole node's cores behind it.
+            "ranks_per_node": ranks_per_node,
+            # Cores, reported BECAUSE ranks alone read as the compute budget.
+            # Asked for 2 ranks on a 128-core node, a run set OMP_NUM_THREADS=1
+            # and pinned each rank to one CPU, leaving 126 cores idle: there was
+            # no core count in here to divide, so 1 was the only defensible
+            # number. cores_per_rank IS the per-rank thread budget -- use it for
+            # OMP_NUM_THREADS and to size a taskset range.
+            "cpus_per_node": cpus_per_node,
+            "cores_per_rank": max(1, cpus_per_node // ranks_per_node),
             "nodelist": nodelist,
             "launcher": self.mpi_launcher,
         }
@@ -919,6 +937,24 @@ class Server(ABC):
                 "pretending to run it."
             )
         return info
+
+    def _node_cores(self) -> int:
+        """Cores on this node, for dividing into a per-rank thread budget.
+
+        PBS_NCPUS first -- the chunk's own ncpus, which is what the scheduler
+        granted. Then the affinity mask, which is what this process may
+        actually use if a cpuset narrowed it, and only then the raw CPU count.
+        """
+        ncpus = self._env_int("PBS_NCPUS")
+        if ncpus > 0:
+            return ncpus
+        try:
+            usable = len(os.sched_getaffinity(0))
+            if usable > 0:
+                return usable
+        except (AttributeError, OSError):
+            pass
+        return os.cpu_count() or 1
 
     @staticmethod
     def _env_int(name: str, default: int = 0) -> int:

@@ -114,7 +114,8 @@ for the same thing:
 | Giving OVITO ranks, a launcher, or the module | It is single-process and reads files LAMMPS already wrote |
 | Inventing an input-script filename | Use the scripts the goal names, or glob `/app/inputs/data/in.watbox*` in sorted order |
 | Assuming every simulation produces the same frame count | Each input script sets its own dump interval. Count frames per simulation |
-| Two concurrent simulations with no core separation | Both claim rank slots from the front of the same list. Give each a disjoint `taskset -c` range |
+| Two concurrent simulations with no core separation | Both claim rank slots from the front of the same list. Give each a disjoint `taskset -c` range, sized in CORES (`cpus_per_node // instances`), not in ranks -- `taskset -c 0` is one CPU |
+| Running each simulation single-threaded because the goal says "a single process" | A single process still gets the cores of the node it is on. One process means one MPI rank, NOT `OMP_NUM_THREADS=1`. Set it to `cores_per_rank` |
 | One simulation's failure stopping the others | They are independent. Wire each analysis stage only to its own simulation |
 | Writing a helper script, a probe, or any second program file | One generated file only. If a fact about a tool is missing, it belongs in this file, not in something the run executes |
 | Naming a specific frame file, such as `step.1000.lammpstrj` | The frame interval is in the input script. Wait on `log.lammps` and find the frames by pattern |
@@ -132,7 +133,7 @@ for the same thing:
 | Re-running a simulation to fix an analysis or image problem | The trajectory already exists. Fix and re-run only the stage that failed |
 | Trying to make LAMMPS write an analysis-friendly format | It cannot; the trajectory format is fixed. Convert it afterwards instead |
 | Every instance fails within seconds at the setup stage, reporting that in.watbox_0 / in.watbox_1 cannot be found, and no simulation starts. | The workflow is pointing at the goal's literal data path instead of the real input folder. Before running, list the input folder and use the exact folder where the in.watbox files were found (inputs/data/). |
-| The final check reports a run as not using 4 MPI ranks, even though LAMMPS ran correctly and wrote all of its frames. | LAMMPS states the rank count in log.lammps on a line of the form '… with 4 MPI tasks x 1 OpenMP threads', followed by the processor grid (for example 2 by 2 by 1). Check for that wording instead of guessing a different phrasing, and do not relaunch the simulation because of this check. |
+| The final check reports a run as not using 4 MPI ranks, even though LAMMPS ran correctly and wrote all of its frames. | LAMMPS states the rank count in log.lammps on a line of the form '… with 4 MPI tasks x 16 OpenMP threads', followed by the processor grid (for example 2 by 2 by 1). Match the MPI task count only -- the thread count after it is whatever OMP_NUM_THREADS was, so a pattern with a literal '1 OpenMP threads' in it fails every correctly threaded run. Check for that wording instead of guessing a different phrasing, and do not relaunch the simulation because of this check. |
 
 ## OVITO's interface differs between versions
 Three names and options changed between OVITO releases, and the version installed

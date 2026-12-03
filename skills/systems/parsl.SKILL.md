@@ -260,17 +260,23 @@ Only the app body changes from example 1:
 NODES = 2
 RANKS_PER_NODE = 4
 NRANKS = NODES * RANKS_PER_NODE
-NTHREADS = 1          # threads per rank; see the note in the app body
+NTHREADS = CORES_PER_RANK   # get_resources()["cores_per_rank"]; NEVER a bare 1
 
 @bash_app
 def simulate(exe, paramfile, nranks, ranks_per_node, nthreads, rundir, launcher,
              inputs=(), outputs=(),
              stdout=parsl.AUTO_LOGNAME, stderr=parsl.AUTO_LOGNAME):
     """One program across every available node. ranks_per_node builds the
-    layout flag, so the layout asked for is the one that exists. Without
-    OMP_NUM_THREADS a threaded program starts one thread per core in every rank
-    and they contend; 1 is right when all the parallelism is in the ranks. The
-    layout flag spelling is MPI-specific -- take it from the domain skill."""
+    layout flag, so the layout asked for is the one that exists.
+
+    OMP_NUM_THREADS is `cores_per_rank` from get_resources -- the node's cores
+    divided by the ranks on it. Unset, a threaded program starts one thread per
+    core in EVERY rank and they contend. Set to 1, it gives up every core the
+    rank was not pinned to, which on a 128-core node asked for 2 ranks is 126 of
+    them. The quotient is the only value that is neither. 1 is correct ONLY when
+    the ranks already cover the cores (ranks_per_node == cpus_per_node).
+
+    The layout flag spelling is MPI-specific -- take it from the domain skill."""
     product = outputs[0].filepath
     return (
         f"set -eo pipefail && "
@@ -483,10 +489,12 @@ throttle it.
 | `except OSError: pass` around setup inside an app | Hides the real failure and returns the downstream symptom from somewhere unrelated. Setup must fail loudly |
 | `cores_per_worker=N` to "size a slot for N ranks", or `max_workers_per_node=1` for K chains | `cores_per_worker` is a DIVISOR — above the visible core count it gives ZERO workers and the DAG hangs silently. Size `max_workers_per_node` to the DAG's peak concurrency |
 | Two or more launcher apps at once without separation | They all claim slots from the front of the same list and overlap. Disjoint `taskset` ranges on ONE node; per-instance host files ACROSS nodes — `taskset` cannot pick nodes |
+| A `taskset` range sized by RANK count | `taskset -c 0` gives the instance one CPU, whatever OMP_NUM_THREADS says. Size the range in CORES: instance i takes `i*cores_per_instance` through `(i+1)*cores_per_instance - 1`, where `cores_per_instance = cpus_per_node // instances_on_this_node` |
 | A hardcoded instance count or rank count | Both come from the goal and from `get_resources`. Derive the worker count from the same variable |
 | `--map-by ppr:N:node` with N != the available ranks per node | "not enough slots available". 1x8 and 2x4 are both 8 ranks and are not interchangeable |
 | Instances x ranks greater than the available slots | Check it in `main()` against the constants and fail with the numbers, rather than letting the launcher report it from inside a worker |
-| Many workers with `OMP_NUM_THREADS` unset | Each rank starts one thread per core and they contend. Set it explicitly |
+| Many workers with `OMP_NUM_THREADS` unset | Each rank starts one thread per core and they contend. Set it to `cores_per_rank` |
+| `OMP_NUM_THREADS=1` with fewer ranks than cores | The opposite mistake, and the quieter one: it runs, it is correct, it is just slow. One rank of a 128-core node at 1 thread wastes 127. Use `cores_per_rank` |
 | Using whatever launcher is on `PATH` for a program built against another MPI | That launcher belongs to a different MPI. Ranks then run as N separate one-rank jobs and exit 0. Use the launcher `get_resources` and the domain skill name, and verify the rank count from the program's own output |
 | A file that re-invokes itself as its own ranks | Guard on an explicit `--mpi` flag checked first in `__main__` (launcher env vars are unreliable both ways), import MPI-linked libraries inside the rank function, and use `parse_known_args` — some launchers append arguments |
 | A `@python_app` that assigns a library-path variable then imports the library | No effect — the loader fixed its search path when the worker started. Use a `@bash_app` that exports then launches |

@@ -241,9 +241,13 @@ Then activate it in your job script before launching MAW.
   - `PYOPENGL_PLATFORM=osmesa`
   - Set these **before** importing the rendering library, which picks its
     backend at import time
-- Set `OMP_NUM_THREADS` explicitly for anything running more than one process at
-  a time. Unset, a numerical library commonly starts one thread per visible core
-  *per process*, so the threads contend instead of computing.
+- Set `OMP_NUM_THREADS` to `cores_per_rank` from `get_resources` for anything
+  running more than one process at a time -- the node's cores divided by the
+  processes on it (a node here has 128). Unset, a numerical library commonly
+  starts one thread per visible core *per process*, so the threads contend
+  instead of computing. Setting it to 1 is the opposite error and costs more
+  than contention does: two processes on a 128-core node then use 2 cores.
+  Pin with `taskset` over the same core range, not over a rank index.
 - Do not use `module load` for Python — use the project venv
 - Do use `module load` for a tool the domain skill names, and for the MPI that
   comes with it
