@@ -54,9 +54,12 @@ small. Printing the full particle snapshot this way costs more wall time than th
 simulation itself
 
 gio2cosmo: converts a GenericIO file to the flat binary Cosmo format, read in one
-`numpy.fromfile`. Prefer it over text for the particle snapshot. Derive the record
-layout from the output size divided by `NP**3` and from the binary's own usage
-output; never assume a fixed field order or width
+`numpy.fromfile`. Prefer it over text for the particle snapshot. Its usage is
+`<mpiioName> <cosmoName> <rank0> <rank1> ...`: unlike `gioprint` it converts only
+the shards named on the command line and does not read across all ranks for you.
+Count the `#`-suffixed shard files beside the master snapshot and pass every index
+from 0 to n-1. Derive the record layout from the output size divided by `NP**3`;
+never assume a fixed field order or width
 
 **HACC Variables**
 
@@ -153,6 +156,7 @@ until this stage finishes.
 | "Most massive halo" by FOF mass picks the wrong halo | Select by SOD mass, excluding entries flagged invalid (`sod_halo_count == -101`). |
 | A column name used directly as an array index (`IndexError: only integers, slices ... are valid indices`) | Every column goes through the name-to-index map built from the `#` header — `sod_halo_mass`, `sod_halo_count`, `sod_halo_radius` and the center coordinates alike. Raise if a name is missing rather than guessing its position. R_Delta is the column named `sod_halo_radius`; there is no column called `R_Delta` or `R_200c`. |
 | Assuming the number of snapshot subfiles equals the number of ranks | It does not have to. Point the reader at the master file for the step; the shards are read for you. |
+| `GenericIO2Cosmo` given only an input and an output file | Its usage is `<mpiioName> <cosmoName> <rank0> <rank1> ...` — it converts the shards named on the command line and nothing else, so two arguments convert no particles. List the `#`-suffixed shard files beside the master snapshot, count them, and pass every index from 0 to n-1; that count is a property of the file on disk, not of the rank count the simulation ran with. Then confirm the result rather than trusting it: the output size divided by `NP**3` must come out a whole number of bytes per record, and the number of records must be exactly `NP**3`. |
 | Pointing the catalog reader at a per-rank shard (`#0`, `#1`, ...) | Use the single master halo-properties file for the step. |
 | Starting the slice extraction before the halo's z-coordinate is known | The slab center comes from the analysis stage. Within a stage, parallelize freely — reading snapshot subfiles, for instance — but not across this dependency. |
 | Parsing every particle in Python to keep the few percent that land in the slab | A 4 Mpc/h slab of a 128 Mpc/h box keeps about 3% of the rows, so almost all of the parsing is wasted. Filter the dumped text with `awk` before any Python reads it, printing only the x and y columns: take the column indices from the `#` header in the same program (`sub(/^#[ \t]*/,"",L); n=split(L,a," ")`), then per row apply the periodic z test — `d=$iz-zc; if(d<-RL/2)d+=RL; else if(d>RL/2)d-=RL` — and print `$ix, $iy` when `d` is within half the slab thickness. Python then reads a two-column file of tens of thousands of rows instead of millions. This needs the halo's z, so it runs after the halo stage rather than beside it. |
