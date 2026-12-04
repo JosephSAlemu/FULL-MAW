@@ -1,27 +1,35 @@
 ---
 name: use_cases/new_cosmology/domain
 description: >
-  Reproduce a HACC cosmological N-body result: run the existing HACC simulation, then
-  analyze its halo output and produce a dark-matter density-slice image. Applies
-  whenever the work involves HACC, GenericIO snapshots, FOF/SOD halo catalogs, or "The
-  Last Journey" sample run.
+  Reproduce a HACC cosmological N-body result — HACC, GenericIO snapshots, FOF/SOD
+  halo catalogs, "The Last Journey" sample run. How many ranks the simulation uses
+  comes from the goal; how many threads each rank uses comes from the input deck.
+  The workflow has 3 main stages:
+  HACC simulation -- evolve the particles, write snapshots and in-situ halo catalogs
+  Halo analysis -- read the in-situ catalog, pick the most massive valid SOD halo
+  Visualization -- render the projected dark matter surface density around that halo
 ---
 
 # Cosmology (HACC) — Domain Skill
 
 # Tools
 
-**HACC** - a closed source binary. Do not recreate it using Python.
+**HACC** - a closed source binary that evolves the particles. Do not recreate it in
+Python, and do not reimplement any part of its physics.
 
-HACC is built with Openmpi4 C++ mpi bindings so load the following modules in this order:
+HACC is built with OpenMPI 4 C++ MPI bindings, so load the following modules in this
+order:
 `module load gcc/13.2.0`
 `module load openmpi/4.1.6-gcc-13.2.0`
 
-HACC is a command-line MPI program. It runs on the number of total specified ranks and compute nodes specified in the goal. The env file must be sourced before the executable in the same invocation — otherwise the run fails.
+HACC is a command-line MPI program. It runs on the number of ranks given in the goal,
+with the threads per rank given in the input deck. The env file must be sourced before
+the executable in the same invocation — otherwise the run fails.
 
 ---
 
 # HACC Inputs
+
 **HACC File Paths**
 
 exe=`/lcrc/project/PEDAL/HACC/HACC_go/improv.cpu/mpi/bin/hacc_tpm`
@@ -29,44 +37,93 @@ envfile=`/lcrc/project/PEDAL/HACC/HACC_go/env/bashrc.improv.cpu`
 paramfile=`/home/jalemu/FULL-MAW/data/indat.params`
 output=`/lcrc/project/PEDAL/HACC/SampleRun_go/params/output/__TYPE__/__STEP__/m000p`
 
-**HACC Variables**
-CHAINING_MESH_THREADS in indat.params. Use as many threads as provided in that input file for the simulation.
-
 **HACC Path Explanations**
 
-exe:  the path of the HACC executable
+exe: the path of the HACC executable
 
+envfile: the file of environment variables that must be loaded before using HACC
 
-envfile: the file of environment variables that must be loaded before using HACC.
+paramfile: the file that is run with the HACC executable. Never modify it
 
+output: a path prefix for all output files; where all the output files are for HACC
 
-paramfile:  the file that is run with the HACC executable
+**HACC Variables**
 
+`CHAINING_MESH_THREADS` in the input deck sets the threads each rank runs on. The
+simulation needs both its ranks and its threads to run properly: give every rank
+exactly this many OpenMP threads, so `OMP_NUM_THREADS` equals `CHAINING_MESH_THREADS`.
+The rank count comes from the goal, not from the deck.
 
-output: is a path prefix for all output files; where all the ouput files are for HACC.
+`FULL_ALIVE_DUMP` lists the steps at which particle snapshots are written. The final
+listed step is redshift 0 and is the one all downstream work uses.
 
----
-
-# HACC Outputs & Visualization Inputs
-The output of HACC are the following:
-- *Particle snapshot* (e.g. `output/full_snapshots/step_624/m000p.full.mpicosmo.624`):
-  read the master file (not a per-rank shard), skip `#` comment lines, take columns
-  `x, y, z, vx, vy, vz, phi`. Mass is not a column — compute it:
-  `mp = Omega_m * rho_crit0 * (RL / NP)**3`, with `rho_crit0 = 2.77536627e11`
-  (h^2 Msun/Mpc^3) and `NP` = particles per side
-- *Halo catalog* (e.g. `analysis/haloproperties/step_624/m000p-624.haloproperties`):
-  written by HACC's own halo finder — parse it, do not reimplement FOF/SOD. Read the
-  tab-separated header for column order. **Most massive halo = row with the largest
-  `sod_halo_mass` (M_200c), excluding rows where `sod_halo_count == -101`.** Use that
-  halo's z-coordinate as the slice center.
+Every other physical value the analysis needs — box size `RL`, grid size `NG`,
+particles per side `NP`, the cosmology parameters, the FOF linking length and the SOD
+overdensity — is read from HACC's own config files. The sample run is downscaled, so
+values from a paper may not match it.
 
 ---
 
-# Visualization Outputs
-The visualization outputs are the following files:
-- `summary.txt` — human-readable summary (config values used, results)
-- `dm_density_slice.png` — the final rendered image
+# HACC Outputs & Analysis Inputs
 
+HACC writes, per snapshot step:
+
+- *Particle snapshot* (`output/full_snapshots/step_<S>/m000p.full.mpicosmo.<S>`) —
+  particle positions, velocities, gravitational potentials and IDs, distributed
+  across the ranks. Read the master file, not a per-rank shard; the number of shards
+  is not necessarily the rank count. All particles share one mass, which is **not**
+  stored in the snapshot: derive it from `Omega_m`, `RL` and `NP` in the deck, as
+  `mp = Omega_m * rho_crit0 * (RL / NP)**3` with `rho_crit0 = 2.77536627e11`
+  (h^2 Msun/Mpc^3).
+- *Halo catalog* (`analysis/haloproperties/step_<S>/m000p-<S>.haloproperties`) —
+  the in-situ CosmoTools halo catalog. Particles are linked into FOF halos using the
+  linking length in the CosmoTools config, each FOF halo is centered on its
+  minimum-potential particle, and SOD spheres are grown around those centers until
+  the enclosed mean density reaches the configured multiple of the critical density.
+  Parse this catalog; never reimplement the halo finder.
+- *SOD property bins* (`analysis/sodpropertybins/step_<S>/`) and *power spectra*
+  (`output/power_spectra/`) are also written. Neither is needed for this workflow.
+
+---
+
+# Analysis Output & Visualization Input
+
+The most massive **valid** SOD halo at the final snapshot step: entries flagged
+invalid are excluded, and "most massive" is by SOD mass, not FOF mass. Reported for
+that halo:
+
+- its position
+- `M_Delta` — the SOD mass
+- `R_Delta` — the SOD radius
+
+The halo's z-coordinate sets the center of the visualization slab, and is not known
+until this stage finishes.
+
+---
+
+# Visualization Output
+
+- `dm_density_slice.png` — the projected dark matter density field, and the final
+  output of the workflow. Particles within a slab of the thickness the goal gives,
+  centered on the most massive halo's z-coordinate and periodic in z, are projected
+  into the xy-plane over the **full box**. The value rendered is the **surface
+  density — mass per unit area**, in h^-1 Msun / (Mpc/h)^2, drawn on a logarithmic
+  intensity scale with the most massive halo's location marked.
+
+  **Grid resolution is derived from the run, never fixed.** Use a square grid of
+  `sqrt(N / n)` cells per side, where `N` is the number of particles actually
+  selected into the slab and `n` is the target mean particles per cell. Use `n = 1`
+  for the most detail the particles can support. This makes the grid follow the
+  simulation: a bigger or better-resolved run gets a finer image on its own, and no
+  resolution has to be written into this file or into the goal. Raising the cell
+  count past this point adds empty cells, not detail — the image is limited by the
+  particles in the slab, not by the grid.
+
+  Because the rendered quantity is mass per unit *area*, images from runs of
+  different sizes stay directly comparable even though their grids differ. Reporting
+  mass per cell instead would make every value depend on the grid.
+- `summary.txt` — human-readable summary: the config values used and the halo
+  reported by the analysis stage.
 
 ---
 
@@ -74,28 +131,33 @@ The visualization outputs are the following files:
 
 | Pitfall | Solution |
 |---|---|
+| Running the simulation with one thread per rank | The deck's `CHAINING_MESH_THREADS` is the thread count, and every rank gets that many. The run still completes at one thread, so nothing flags this on its own. |
+| Reporting ranks only, and calling the threading confirmed | Confirm both: the rank count the goal asked for, and the threads per rank the deck asked for. |
 | `pygio` import fails (`No module named 'pygio._version'`) | Expected — it is not built. Use `GenericIOPrint` instead; do not build or install pygio. |
-| No "mass" column in the snapshot output | Mass is not stored per particle — compute `mp` from `Omega_m`, `rho_crit0`, `RL`, `NP`. |
-| "Most massive halo" by `fof_halo_mass` picks the wrong halo | Use `sod_halo_mass` (M_200c), excluding rows where `sod_halo_count == -101`. |
-| Job finishes but PNG/summary missing | The analysis step likely failed — check the job log rather than assuming the simulation failed. |
-| Using leftover `output/`/`analysis/` data before the simulation ran | Don't — that is old data from a prior run. Write the analysis from the rules above, not from old output. |
-|Reading a halo property fails with IndexError: only integers, slices (':'), ellipsis ('...'), numpy.newaxis ('None') and integer or boolean arrays are valid indices | A column name was used directly as an array index. Every column has to go through the name-to-index map built from the # header, including the radius: index with col["sod_halo_radius"], never with "sod_halo_radius" itself. Look up sod_halo_mass, sod_halo_count, sod_halo_radius and fof_halo_center_x/y/z the same way, and raise if a name is missing from the header rather than guessing its position. R_200c is in the column named sod_halo_radius — the catalog has no column called R_Delta or R_200c.|
-| Tempted to re-run the whole job to fix an analysis bug | Don't re-run the simulation — its output already exists. Fix the analysis script and re-run only that step. |
-| The reference PBS job file lists the executable, environment file, and parameter paths under a different user's project tree (e.g. a `jacoboh` path) than the sample-run tree actually being used (e.g. the `jalemu` tree). | Do not copy the paths out of the reference PBS file verbatim. Use the executable, environment file, and parameter file that live under the same sample-run and HACC build tree you are actually running from, so the binary and its build environment match the run. |
-| The simulation errors or hangs when the build-environment file is not sourced in the same invocation as the executable, or when the parameter file is given as a relative path but the working directory is not the sample-run directory that contains it. | Launch the simulation with the environment file sourced immediately before the executable in one combined invocation, and set the working directory to the sample-run directory so the relative parameter path resolves. Run the simulation exactly once per run. |
-| The catalog reader hangs or produces nothing when pointed at a per-rank catalog shard (files ending in `#0`, `#1`, ...) or when it is not run as its own standalone command-line step. | Point the reader at the single master halo-properties file for the target step (the name without any `#N` suffix); the per-rank shards are read automatically. Run the reader as its own command-line step ordered after the producer, not nested inside another process. |
-|launching hacc.tpm without any flags|Launch hacc_tpm with the deck path followed by the same positional arguments and flags used on the hacc_tpm launch line in /lcrc/project/PEDAL/HACC/SampleRun_go/subme.pbs; read that file but do not submit or modify it. If only the deck path is given, HACC prints its usage message and exits with code 255, so treat usage text in the HACC log as a failure.|
+| No "mass" column in the snapshot | Mass is not stored per particle — derive it from `Omega_m`, `RL` and `NP`. |
+| "Most massive halo" by FOF mass picks the wrong halo | Select by SOD mass, excluding entries flagged invalid (`sod_halo_count == -101`). |
+| A column name used directly as an array index (`IndexError: only integers, slices ... are valid indices`) | Every column goes through the name-to-index map built from the `#` header — `sod_halo_mass`, `sod_halo_count`, `sod_halo_radius` and the center coordinates alike. Raise if a name is missing rather than guessing its position. R_Delta is the column named `sod_halo_radius`; there is no column called `R_Delta` or `R_200c`. |
+| Assuming the number of snapshot subfiles equals the number of ranks | It does not have to. Point the reader at the master file for the step; the shards are read for you. |
+| Pointing the catalog reader at a per-rank shard (`#0`, `#1`, ...) | Use the single master halo-properties file for the step. |
+| Starting the slice extraction before the halo's z-coordinate is known | The slab center comes from the analysis stage. Within a stage, parallelize freely — reading snapshot subfiles, for instance — but not across this dependency. |
+| Using leftover `output/` or `analysis/` data from a previous run | That is not this run's result. Work only from the output this run produced. |
+| The env file is not sourced in the same invocation as the executable, or the parameter file is given as a relative path from the wrong directory | Source the env file immediately before the executable in one combined invocation, and run from the directory the relative parameter path resolves against. Run the simulation exactly once per run. |
+| The image or summary is missing after a run that reported success | The analysis or rendering stage failed after the simulation succeeded — read its log rather than assuming the simulation failed. |
+| Re-running the simulation to fix an analysis or rendering bug | The simulation's output already exists. Fix and re-run only the stage that failed. |
+| Launching `hacc_tpm` with the deck path and nothing else | Launch it with the deck path followed by the same positional arguments and flags used on the `hacc_tpm` launch line in `/lcrc/project/PEDAL/HACC/SampleRun_go/subme.pbs`; read that file, but do not submit or modify it. Given only the deck path, HACC prints its usage message and exits, so treat usage text in the HACC log as a failure. |
+
 ---
 
-## Guidelines (optional)
+## Guidelines
 
-- HACC is an existing, closed-source private simulation — run it and read its results;
-  never rebuild, regenerate, or reimplement its physics.
-- HACC's simulation inputs are already fixed in its own config
-files — do not invent or override them. When the analysis needs physical values (box
-size `RL`, grid size `NG`, FOF linking length, SOD overdensity `Delta`, cosmology
-parameters), read them from HACC's own config files, not from a paper (the sample run
-is downscaled and may not match published values)
-- The producer writes its results under a `hacc_run/` subfolder of the working directory, with full particle snapshots under `output/full_snapshots/step_<step>/` (one master file plus eight `#0`..`#7` per-rank shards) and the halo catalog under `analysis/haloproperties/step_<step>/` as `m000p-<step>.haloproperties` (master file) plus eight per-rank shards; SOD property bins appear under `analysis/sodpropertybins/step_<step>/`.
-- HACC run directory (under the run's hacc_run folder): output/full_snapshots/step_<S>/m000p.full.mpicosmo.<S> holds the particle snapshot, and analysis/haloproperties/step_<S>/m000p-<S>.haloproperties holds the halo catalog. Both are GenericIO files with one small master file (about 3 KB) plus one shard per MPI rank, numbered #0 to #<ranks-1>, so a 64-rank run gives #0..#63. The folder also contains analysis/sodpropertybins/step_<S>/ (SOD radial profiles) and output/power_spectra/m000p.pk.<step> (power spectra, written at more steps than the snapshots, including the final step).
-- hacc_run/output/full_snapshots/step_<S>/ — one GenericIO particle snapshot per configured snapshot step (in the sample run: 205, 310 and the final step 624). Each holds a master file plus one shard per MPI rank (64 for an 8x8 run). The final-step folder is normally the one used for the slice.
+- HACC is an existing, closed-source simulation — run it and read its results. Never
+  rebuild, regenerate or reimplement its physics.
+- The input deck is user-controlled and must be used exactly as given. Do not modify
+  it; if a changed configuration is ever needed, write a separate copy.
+- Physical values belong to HACC's config files, not to a paper or to this skill.
+- The halo catalog HACC writes in-situ is the authority on what the halos are. Never
+  hand-roll FOF or SOD halo finding.
+- The final snapshot step — the last one listed in `FULL_ALIVE_DUMP`, at redshift 0 —
+  is the one all downstream work uses.
+- The density slice is the deliverable. A run that reports halo numbers but produces
+  no image is incomplete.
