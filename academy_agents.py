@@ -43,12 +43,6 @@ Usage:
     # from a login node; submits the Explorer's job itself
     python academy_agents.py --paper 1 --combination b --env multi-node \\
         --nodes 2 --ranks 4 --goal "..."
-
---goal must be wrapped in STRAIGHT double quotes ("), not curly ones. Curly
-quotes are not quotes to the shell: it word-splits the goal, which parse_args
-below stitches back together -- but a curly-quoted goal containing ( ) $ ` or !
-dies with `syntax error near unexpected token '('` in the shell, before Python
-starts, and no code here can catch that.
 """
 
 import argparse
@@ -395,11 +389,7 @@ def user_input():
                              "any one node, and --nodes x --ranks is the rank ceiling "
                              "for the run. Omit it and the chunk carries no mpiprocs, "
                              "which PBS lists as one rank per node")
-    # parse_known_args, not parse_args: a goal wrapped in curly quotes reaches
-    # us word-split, and those words are recoverable rather than a usage error.
-    # Anything else still exits with argparse's own message.
-    args, extras = parser.parse_known_args()
-    recover_smart_quoted_goal(args, extras, parser)
+    args = parser.parse_args()
 
     if args.list_domains:
         names = available_domains()
@@ -450,77 +440,6 @@ def _listdir_sorted(path: str) -> list[str]:
     MOLECULAR.pdf before eddy-nekrs.pdf.
     """
     return sorted(os.listdir(path), key=str.lower)
-
-
-# Quote pairs the shell does NOT strip. A goal typed in a word processor, a
-# chat window or an editor with smart quotes keeps these characters: to bash
-# they are ordinary letters, so they arrive glued to the goal text.
-_SMART_OPEN = "\u201c\u2018"
-_SMART_CLOSE = "\u201d\u2019"
-_QUOTE_PAIRS = (('"', '"'), ("'", "'"), ("\u201c", "\u201d"), ("\u2018", "\u2019"))
-
-
-def strip_wrapping_quotes(text: str) -> str:
-    """Drop wrapping quotes, straight or curly."""
-    text = text.strip()
-    for opener, closer in _QUOTE_PAIRS:
-        if len(text) >= 2 and text.startswith(opener) and text.endswith(closer):
-            return text[1:-1].strip()
-
-    # No matched pair. A lone curly quote at either end is still shell debris
-    # -- the other half was lost with the words the shell ate -- and a curly
-    # quote cannot open anything inside a goal, so it is safe to drop. An
-    # unmatched straight quote is left alone: it may be an apostrophe.
-    text = text.lstrip(_SMART_OPEN).rstrip(_SMART_CLOSE)
-    return text.strip()
-
-
-def recover_smart_quoted_goal(args, extras: list[str], parser) -> None:
-    """Re-join a --goal the shell tore apart because it was in curly quotes.
-
-    `--goal "<text>"` arrives as one argv entry: the shell strips the quotes.
-    Curly quotes are not quotes to the shell, so `--goal <open>a b c<close>`
-    arrives as `--goal <open>a`, then `b`, then `c<close>` -- argparse keeps
-    the first word and reports the rest as unrecognized. Stitch them back
-    together, then let strip_wrapping_quotes take the curly pair off.
-
-    Only a goal that actually starts with a curly quote is treated this way;
-    anything else keeps argparse's own unrecognized-arguments error, because
-    then the stray words are a typo, not a mangled goal.
-
-    Nothing here can rescue a curly-quoted goal containing ( ) $ ` or !: the
-    shell parses those as live syntax and fails before Python starts. That is
-    what `syntax error near unexpected token '('` means -- retype the goal in
-    straight double quotes.
-    """
-    if not extras:
-        return
-
-    goal = (args.goal or "").lstrip()
-    if not goal.startswith(tuple(_SMART_OPEN)):
-        parser.error("unrecognized arguments: " + " ".join(extras))
-
-    args.goal = " ".join([args.goal, *extras])
-
-    if not args.goal.rstrip().endswith(tuple(_SMART_CLOSE)):
-        console.print(
-            "[yellow]--goal was quoted with curly quotes, which the shell does not "
-            "treat as quotes. Recovered the text, but part of it may be missing; "
-            "use straight double quotes (\") to be sure.[/yellow]"
-        )
-
-
-def resolve_goal(args) -> str:
-    """The goal, from --goal or the prompt, with any stray quotes removed."""
-    goal = args.goal if args.goal else input("\nDescribe your goal for this workflow: ")
-
-    # Collapse the newlines a pasted goal carries: the agents read it as one
-    # paragraph, and a raw \n would land in the prompt as a line break.
-    goal = " ".join(strip_wrapping_quotes(goal).split())
-
-    if not goal:
-        exception_message("[red]Goal cannot be empty.[/red]")
-    return goal
 
 
 def collect_inputs(args) -> UserInput:
@@ -635,7 +554,10 @@ def collect_inputs(args) -> UserInput:
     inputs.data_files = selected_data_files
 
     # __ Goal __
-    inputs.goal = resolve_goal(args)
+    goal = args.goal or input("\nDescribe your goal for this workflow: ").strip()
+    if not goal:
+        exception_message("[red]Goal cannot be empty.[/red]")
+    inputs.goal = goal
 
     inputs.nodes = args.nodes
     inputs.ranks = args.ranks
