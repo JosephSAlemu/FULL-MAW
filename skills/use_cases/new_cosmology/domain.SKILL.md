@@ -49,9 +49,10 @@ paramfile: the file that is run with the HACC executable. Never modify it
 
 output: a path prefix for all output files; where all the output files are for HACC
 
-gioprint: prints a GenericIO file as text. Use it for the halo catalog, which is
-small. Printing the full particle snapshot this way costs more wall time than the
-simulation itself
+gioprint: prints a GenericIO file as text. Use it for the halo catalog, which holds
+one row per halo. The particle snapshot holds NP^3 rows, so the cost of printing and
+re-parsing it grows with the cube of NP and at larger NP exceeds the simulation's own
+wall time
 
 gio2cosmo: converts a GenericIO file to the flat binary Cosmo format, read in one
 `numpy.fromfile`. Prefer it over text for the particle snapshot. Unlike `gioprint`
@@ -87,13 +88,14 @@ HACC writes, per snapshot step:
   `mp = Omega_m * rho_crit0 * (RL / NP)**3` with `rho_crit0 = 2.77536627e11`
   (h^2 Msun/Mpc^3).
   The snapshot holds NP^3 particles, so how it is read decides the workflow's wall
-  time: printing it as text and parsing that text costs more wall time than the
-  simulation that produced it. Convert it to binary with `gio2cosmo` and read that
-  with one `numpy.fromfile`. A Cosmo record is 36 bytes — seven `float32` then an
-  8-byte tag — and read as plain `float32`, x, y and z are columns 0, 2 and 4.
-  Assert that rather than rediscovering it: the file size must divide by `NP**3`
-  into 36, and the three columns must fall in `[0, RL)`. Reserve the text path for
-  the halo catalog, which is small.
+  time, and that cost grows with the cube of NP while the step count does not.
+  Convert it to binary with `gio2cosmo` and read that with one `numpy.fromfile`.
+  Divide the file size by `NP**3` for the record length and divide that by four for
+  the float32 field count — this build gives 36 bytes, seven `float32` followed by
+  an 8-byte tag, with x, y and z at float32 columns 0, 2 and 4. Check the division
+  comes out whole and that those three columns fall in `[0, RL)`, and fail loudly if
+  either does not, rather than rediscovering the layout every run. Reserve the text
+  path for the halo catalog.
 - *Halo catalog* (`analysis/haloproperties/step_<S>/m000p-<S>.haloproperties`) —
   the in-situ CosmoTools halo catalog. Particles are linked into FOF halos using the
   linking length in the CosmoTools config, each FOF halo is centered on its
@@ -151,7 +153,7 @@ until this stage finishes.
 | Pitfall | Solution |
 |---|---|
 | Running the simulation with one thread per rank | The deck's `CHAINING_MESH_THREADS` is the thread count, and every rank gets that many. The run still completes at one thread, so nothing flags this on its own. |
-| `--bind-to core` with a `PE=` smaller than cores-per-node divided by ranks-per-node | OpenMPI walks the node's cores in order, so the ranks pack onto the first `PE x ranks` of them — on a two-socket node that is socket 0 alone, with the other socket's cores and memory bandwidth idle. Size `PE` as cores-per-node over ranks-per-node and check `--report-bindings` shows cores in both brackets. `OMP_NUM_THREADS` still comes from `CHAINING_MESH_THREADS`; it does not have to fill the core block. |
+| `--bind-to core` with a `PE=` smaller than cores-per-node divided by ranks-per-node | OpenMPI walks the node's cores in order, so the ranks pack onto the first `PE x ranks` of them and leave the rest of the node idle — on a multi-socket node that means whole sockets, and their memory bandwidth, go unused. Size `PE` as cores-per-node over ranks-per-node, and read `--report-bindings` back to confirm the ranks are spread across the node's sockets rather than filling the first. `OMP_NUM_THREADS` still comes from `CHAINING_MESH_THREADS`; it does not have to fill the core block. |
 | `pygio` import fails (`No module named 'pygio._version'`) | Expected — it is not built. Use `GenericIOPrint` instead; do not build or install pygio. |
 | No "mass" column in the snapshot | Mass is not stored per particle — derive it from `Omega_m`, `RL` and `NP`. |
 | "Most massive halo" by FOF mass picks the wrong halo | Select by SOD mass, excluding entries flagged invalid (`sod_halo_count == -101`). |
