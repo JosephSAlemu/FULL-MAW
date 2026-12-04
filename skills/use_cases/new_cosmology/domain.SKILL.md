@@ -37,7 +37,6 @@ envfile=`/lcrc/project/PEDAL/HACC/HACC_go/env/bashrc.improv.cpu`
 paramfile=`/home/jalemu/FULL-MAW/data/indat.params`
 output=`/lcrc/project/PEDAL/HACC/SampleRun_go/params/output/__TYPE__/__STEP__/m000p`
 gioprint=`/lcrc/project/PEDAL/HACC/HACC_go/improv.cpu/mpi/bin/GenericIOPrint`
-gio2cosmo=`/lcrc/project/PEDAL/HACC/HACC_go/improv.cpu/mpi/bin/GenericIO2Cosmo`
 
 **HACC Path Explanations**
 
@@ -49,15 +48,10 @@ paramfile: the file that is run with the HACC executable. Never modify it
 
 output: a path prefix for all output files; where all the output files are for HACC
 
-gioprint: prints a GenericIO file as text. Use it for the halo catalog, which holds
-one row per halo. The particle snapshot holds NP^3 rows, so the cost of printing and
-re-parsing it grows with the cube of NP and at larger NP exceeds the simulation's own
-wall time
-
-gio2cosmo: converts a GenericIO file to the flat binary Cosmo format, read in one
-`numpy.fromfile`. Prefer it over text for the particle snapshot. Unlike `gioprint`
-it does not read across all ranks for you; see the pitfalls table for its rank and
-output-file requirements
+gioprint: prints a GenericIO file as text, reading across all of a file's shards for
+you. Both the halo catalog and the particle snapshot are read through it. The catalog
+holds one row per halo and is cheap either way; the snapshot holds NP^3 rows, and how
+those rows are consumed is what decides the workflow's wall time
 
 **HACC Variables**
 
@@ -87,15 +81,11 @@ HACC writes, per snapshot step:
   stored in the snapshot: derive it from `Omega_m`, `RL` and `NP` in the deck, as
   `mp = Omega_m * rho_crit0 * (RL / NP)**3` with `rho_crit0 = 2.77536627e11`
   (h^2 Msun/Mpc^3).
-  The snapshot holds NP^3 particles, so how it is read decides the workflow's wall
-  time, and that cost grows with the cube of NP while the step count does not.
-  Convert it to binary with `gio2cosmo` and read that with one `numpy.fromfile`.
-  Divide the file size by `NP**3` for the record length and divide that by four for
-  the float32 field count — this build gives 36 bytes, seven `float32` followed by
-  an 8-byte tag, with x, y and z at float32 columns 0, 2 and 4. Check the division
-  comes out whole and that those three columns fall in `[0, RL)`, and fail loudly if
-  either does not, rather than rediscovering the layout every run. Reserve the text
-  path for the halo catalog.
+  The snapshot holds NP^3 particles, a count that grows with the cube of NP while
+  the step count does not. It is read as text, and text is quick enough as long as
+  the rows never become Python objects: stream `gioprint`'s output straight into a
+  C-backed reader, take only the columns and the rows the slab needs, and let
+  `numpy` do the arithmetic. The pitfalls table gives the reader and the slab cut.
 - *Halo catalog* (`analysis/haloproperties/step_<S>/m000p-<S>.haloproperties`) —
   the in-situ CosmoTools halo catalog. Particles are linked into FOF halos using the
   linking length in the CosmoTools config, each FOF halo is centered on its
@@ -159,7 +149,8 @@ until this stage finishes.
 | "Most massive halo" by FOF mass picks the wrong halo | Select by SOD mass, excluding entries flagged invalid (`sod_halo_count == -101`). |
 | A column name used directly as an array index (`IndexError: only integers, slices ... are valid indices`) | Every column goes through the name-to-index map built from the `#` header — `sod_halo_mass`, `sod_halo_count`, `sod_halo_radius` and the center coordinates alike. Raise if a name is missing rather than guessing its position. R_Delta is the column named `sod_halo_radius`; there is no column called `R_Delta` or `R_200c`. |
 | Assuming the number of snapshot subfiles equals the number of ranks | It does not have to. Point the reader at the master file for the step; the shards are read for you. |
-| `GenericIO2Cosmo` run on one rank, or expected to write one file | Its usage is `<mpiioName> <cosmoName> <rank0> <rank1> ...` and it wants **one MPI rank per listed shard**: `mpirun -np <nshards>` with indices 0 through nshards-1. On fewer ranks it prints its usage and exits 255. It then writes one file per shard — `<cosmoName>.0`, `.1`, ... — not the single `<cosmoName>` you named, so join them in index order afterwards. Count the shards from the `#`-suffixed files beside the master snapshot. Text remains the fallback if this ever fails: `pandas.read_csv` with the C parser, never `np.loadtxt` or a per-row Python loop. |
+| Assuming the Python parse is what makes the snapshot stage slow | Usually it is not. Measured on this stack (numpy 2.5, pandas 3.0): two to four million rows a second, so `NP=128` parses in about a second and `NP=256` in under ten. A stage taking minutes is spending them in `gioprint` itself, or in writing a text file and reading it back, not in the parser — time those separately before optimising either. Drop the round trip: start `gioprint` with `subprocess.Popen(..., stdout=subprocess.PIPE)` and read `proc.stdout` directly, so nothing lands on disk and printing overlaps parsing. Afterwards `proc.wait()` and raise on a non-zero return code, and check the rows seen total `NP**3` — a reader handed a broken pipe returns a short table and no error. |
+| Choosing the row reader by reputation, or reading all `NP**3` rows before cutting the slab | `numpy.loadtxt` has had a C reader since numpy 1.23 and pandas 3 requires numpy >= 1.26, so it is present and it is the quickest option here — about twice as fast as `pandas.read_csv`'s C parser on the same file, which is itself only a little ahead of a hand-written `for line in f` loop. Passing `usecols` matters more than which of them you pick. Read in fixed blocks and cut each block as it arrives rather than concatenating first: `numpy.loadtxt(f, comments="#", usecols=(ix, iy, iz), dtype="float32", max_rows=N)` called repeatedly on one open handle, or `pandas.read_csv(..., sep=r"\s+", comment="#", header=None, usecols=[...], dtype="float32", chunksize=N)`. Per block take `d = z - z_c`, wrap it with `d -= RL * numpy.round(d / RL)` for periodicity, keep the x and y where `abs(d)` is within half the slab thickness, and concatenate only those, so peak memory follows the slab rather than `NP**3`. Take `ix`, `iy`, `iz` from the `#` header. With pandas, `sep=r"\s+"` is special-cased onto the C tokenizer; any other regex separator drops to the Python engine and is several times slower. The slab centre comes from the halo stage, so this runs after it. |
 | Pointing the catalog reader at a per-rank shard (`#0`, `#1`, ...) | Use the single master halo-properties file for the step. |
 | Starting the slice extraction before the halo's z-coordinate is known | The slab center comes from the analysis stage. Within a stage, parallelize freely — reading snapshot subfiles, for instance — but not across this dependency. |
 | Using leftover `output/` or `analysis/` data from a previous run | That is not this run's result. Work only from the output this run produced. |
