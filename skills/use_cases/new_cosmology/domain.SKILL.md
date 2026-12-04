@@ -121,15 +121,15 @@ until this stage finishes.
   density — mass per unit area**, in h^-1 Msun / (Mpc/h)^2, drawn on a logarithmic
   intensity scale with the most massive halo's location marked.
 
-  **Render it dark.** The whole figure, not just the colormap: the figure and axes
-  backgrounds dark, and the title, axis labels, tick labels, tick marks, spines,
-  halo marker and colorbar label light enough to read against them. A dark colormap
-  on a white figure is the wrong result — the panel is dark but the frame around it
-  is not. Empty cells must come out the same dark as the background rather than
-  showing through pale, so give the colormap an explicit "bad" colour instead of
-  leaving masked cells transparent. Pass the figure's own face colour through to
-  `savefig`, since the saved file's background is set separately from the figure's
-  and a dark figure can still be written out on white.
+  **Dark panel, light frame.** The image area is dark — a colormap running from
+  black at the low end up through to bright at the high end, so voids read black
+  and the filaments and halos glow against them. Everything outside the axes stays
+  on matplotlib's default light background with dark text: title, axis labels, tick
+  labels and colorbar label. Do not darken the whole figure. Empty cells belong to
+  the dark panel, not the light frame, so give the colormap an explicit "bad" colour
+  at its low end; masked cells left transparent punch the frame's white through the
+  image wherever the slab is empty, which at roughly one particle per cell is most
+  of it.
 
   **Grid resolution is derived from the run, never fixed.** Use a square grid of
   `sqrt(N / n)` cells per side, where `N` is the number of particles actually

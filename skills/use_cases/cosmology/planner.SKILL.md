@@ -140,9 +140,9 @@ just to fix an analysis bug, and never fall back to old data from another run.
    catalog dump (read the tab-separated header for column order, select the most
    massive halo by sod_halo_mass excluding sod_halo_count == -101), compute a
    4 Mpc/h-thick xy density slice centered on that halo's z, render it with
-   matplotlib using LogNorm (Agg backend, headless) on a dark figure — dark figure
-   and axes backgrounds, light text, ticks and colorbar, and the face colour passed
-   to savefig — and write summary.txt.
+   matplotlib using LogNorm (Agg backend, headless) with a dark image panel on the
+   default light figure — black-to-bright colormap, empty cells coloured to the
+   colormap's low end rather than left transparent — and write summary.txt.
    Outputs go to /app/work/run0/. Do not develop or test this against any
    pre-existing snapshot/halo content — those paths won't hold this run's real
    data until the producer has executed."
@@ -213,7 +213,7 @@ just to fix an analysis bug, and never fall back to old data from another run.
     "Explore SampleRun_go/ (subme.pbs, params/, output/, analysis/) to confirm structure and read config values -- do not read snapshot/halo content from output/ or analysis/.",
     "Run hacc_tpm on 8 MPI ranks against params/indat.params, with the env file sourced before the executable in the same invocation and SampleRun_go/ as the working directory. Do not write a PBS script or call qsub -- subme.pbs is a path reference only.",
     "Dump the particle snapshot and halo catalog to text files in /app/work/run0/ using the GenericIOPrint CLI tool, ordered after the producer. Do not use pygio.",
-    "Analyze and render, ordered after the dumps: parse the snapshot (x,y,z,vx,vy,vz,phi; compute mass from Omega_m/rho_crit0/RL/NP), select the most massive halo by sod_halo_mass excluding sod_halo_count == -101, compute a 4 Mpc/h-thick xy density slice on that halo's z, render with matplotlib LogNorm (Agg backend) on a dark figure (dark figure and axes backgrounds, light text/ticks/colorbar, face colour passed to savefig), and write summary.txt.",
+    "Analyze and render, ordered after the dumps: parse the snapshot (x,y,z,vx,vy,vz,phi; compute mass from Omega_m/rho_crit0/RL/NP), select the most massive halo by sod_halo_mass excluding sod_halo_count == -101, compute a 4 Mpc/h-thick xy density slice on that halo's z, render with matplotlib LogNorm (Agg backend) with a dark image panel on the default light figure (black-to-bright colormap, empty cells coloured to the colormap's low end rather than left transparent), and write summary.txt.",
     "Confirm dm_density_slice.png and summary.txt exist in /app/work/run0/; if only the analysis failed, fix and re-run that step alone against this run's own fresh output, never repeating the producer."
   ]
 }
