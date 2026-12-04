@@ -132,7 +132,6 @@ until this stage finishes.
 | Pitfall | Solution |
 |---|---|
 | Running the simulation with one thread per rank | The deck's `CHAINING_MESH_THREADS` is the thread count, and every rank gets that many. The run still completes at one thread, so nothing flags this on its own. |
-| Reporting ranks only, and calling the threading confirmed | Confirm both: the rank count the goal asked for, and the threads per rank the deck asked for. |
 | `pygio` import fails (`No module named 'pygio._version'`) | Expected — it is not built. Use `GenericIOPrint` instead; do not build or install pygio. |
 | No "mass" column in the snapshot | Mass is not stored per particle — derive it from `Omega_m`, `RL` and `NP`. |
 | "Most massive halo" by FOF mass picks the wrong halo | Select by SOD mass, excluding entries flagged invalid (`sod_halo_count == -101`). |
