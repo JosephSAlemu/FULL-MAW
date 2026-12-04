@@ -52,7 +52,25 @@ contain all differ per engine. Read it before executing anything.
    `read_file`). Do not assert on an output inside the workflow — a previous
    run's file satisfies the check, so a run that wrote nothing passes.
 10. **On failure**, diagnose from `stderr` and the `logs` in the result
-    (`get_status(run_id)` has the untruncated streams), fix, write, re-run.
+    (`get_status(run_id)` has the untruncated streams), then **`edit_file` the
+    lines at fault** and re-run. Do not rewrite the file.
+
+## Fixing a file: edit_file, not write_file
+
+`write_file` CREATES a file. Every change after that is an `edit_file`.
+
+Rewriting a whole workflow to correct one line regenerates every line you are
+not changing. It is the largest avoidable cost in a run, and each rewrite is a
+fresh chance to break a part that already worked.
+
+- One wrong line, a bad path, a missing import, an unpicklable return value →
+  `edit_file` with just those lines.
+- `old_string` must match byte for byte, indentation included, and be unique.
+  If it is rejected as ambiguous, extend it with a neighbouring line.
+- If it is rejected as not found, `read_file` the region and copy the text
+  exactly rather than retyping it from memory.
+- Reach for `write_file` again only when the structure of the workflow is
+  wrong — a different task graph, not a different line.
 
 ## Error recovery
 
@@ -61,6 +79,7 @@ contain all differ per engine. Read it before executing anything.
 | `ModuleNotFoundError` | `install_package(...)`, then retry. Once — pip cannot supply a compiled or MPI-linked runtime |
 | `FileNotFoundError` | Check the path; make the copy or mkdir part of the work you hand the engine |
 | A file `rejected` by `write_file` | A syntax error, or a path outside the work directory. Fix and write again |
+| A file `rejected` by `edit_file` | `old_string` was absent or not unique. `read_file` the region, copy it exactly, extend it until unique |
 | `warnings` on a written file | It does not look like it uses this engine. Fix before running |
 | Wrong output, right exit code | Rewrite the engine task code |
 | Timeout | Reduce the problem size, or raise the timeout |
