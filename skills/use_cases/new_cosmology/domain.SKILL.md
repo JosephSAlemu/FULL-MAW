@@ -28,7 +28,13 @@ the executable in the same invocation — otherwise the run fails.
 
 **GenericIO** - HACC's own file format. Both the particle snapshots and the halo
 catalogs are written in it, and both are read back with HACC's own GenericIO reader
-rather than a hand-written parser.
+rather than a hand-written parser. The reader is a prebuilt command-line tool that
+ships with the HACC build:
+
+reader=`/lcrc/project/PEDAL/HACC/HACC_go/improv.cpu/frontend/bin/GenericIOPrint`
+
+It is already built — do not look for it elsewhere in the HACC tree, and do not
+build one.
 
 ---
 
