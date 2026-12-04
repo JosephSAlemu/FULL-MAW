@@ -119,6 +119,16 @@ HACC writes, per snapshot step:
   of them, and require the rows seen across every subfile to total `NP**3` before
   rendering — a subfile quietly skipped is a hole in the image, not an error.
 
+  Two details that bite here. A dump opens with several `#` lines before the column
+  header — the file and its row count, the physical extent, then lines of the form
+  `# x variables: x`. Those name a coordinate axis, not the columns, and a header test
+  loose enough to match one of them (`"x" in tokens` alone) latches onto the wrong
+  line; require all three of `x`, `y` and `z` as bare tokens on the same line. And the
+  subfiles do not hold equal shares — particles migrate between ranks as the
+  simulation evolves, so one subfile can carry half again what an even split would
+  give. Sum the rows each task actually saw; never infer a subfile's count by dividing
+  `NP**3` by the number of subfiles.
+
   Size the concurrency from the right number. These tasks are ordinary single-process
   work, not MPI launches, so they run on the one node hosting the Parsl workers — the
   allocation's other nodes are reachable only through a launcher inside a `@bash_app`,
