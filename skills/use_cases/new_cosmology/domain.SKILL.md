@@ -58,10 +58,15 @@ those rows are consumed is what decides the workflow's wall time
 
 **HACC Variables**
 
-`CHAINING_MESH_THREADS` in the input deck sets the threads each rank runs on. The
+`CHAINING_MESH_THREADS` in the input deck sets the threads each rank runs on. Deck
+lines can carry a trailing `#` comment holding an alternative value, so strip from
+`#` onwards before reading the value or you will pick up the commented-out one. The
 simulation needs both its ranks and its threads to run properly: give every rank
 exactly this many OpenMP threads, so `OMP_NUM_THREADS` equals `CHAINING_MESH_THREADS`.
-The rank count comes from the goal, not from the deck.
+The rank count comes from the goal, not from the deck. Read it carefully: a goal
+giving a node count and a rank count usually means ranks *per node*, and its prose
+states the total — reconcile the two, and use the total for `-np` and the per-node
+figure for the mapping.
 
 `FULL_ALIVE_DUMP` lists the steps at which particle snapshots are written. The final
 listed step is redshift 0 and is the one all downstream work uses.
@@ -165,10 +170,10 @@ until this stage finishes.
 | No "mass" column in the snapshot | Mass is not stored per particle — derive it from `Omega_m`, `RL` and `NP`. |
 | "Most massive halo" by FOF mass picks the wrong halo, or the whole catalog is held to find it | Select by SOD mass, excluding entries flagged invalid (`sod_halo_count == -101`). Only one row survives this stage, so scan the catalog once holding the running best and the counters; building a list of every row and then an array of every row keeps two full copies of a table that is immediately discarded. |
 | A column name used directly as an array index (`IndexError: only integers, slices ... are valid indices`) | Every column goes through the name-to-index map built from the `#` header — `sod_halo_mass`, `sod_halo_count`, `sod_halo_radius` and the center coordinates alike. Raise if a name is missing rather than guessing its position. R_Delta is the column named `sod_halo_radius`; there is no column called `R_Delta` or `R_200c`. |
-| Adding probe, pre-flight or capability-check stages before the real work | Do not add them. No `mpirun` across the nodes to count cores or sockets, no `pgrep` sweep for already-running `hacc_tpm`, no trial launch to see whether the mapping takes. Every one of these is an extra job launch on every node before any science runs, and each is checking something already known: the node count and ranks come from the goal, the node list from the scheduler's `PBS_NODEFILE`, the cores per node from the machine (Improv compute nodes have 128), and the threads from the deck. Read those, build the launch line, and run it. The simulation's own failure — a non-zero exit, usage text in the log, a missing final-step output — is the check, and it costs nothing when everything is fine. |
+| Launching jobs to find out things the allocation already states | Never run `mpirun` across the nodes to count cores or sockets, never `pgrep` the nodes for a running `hacc_tpm`, never make a trial launch to see whether the mapping takes. Each is a job on every node before any science runs. When the goal itself asks you to confirm the nodes have enough cores, or that no other copy is running, satisfy it on paper rather than by probing: the node list is in `PBS_NODEFILE`, Improv compute nodes have 128 cores, so `ranks-per-node x PE <= 128` is arithmetic you can do without touching a node — and the allocation is exclusive, so nothing else of yours is running on it. State the conclusion and launch. Beyond that, the simulation's own failure — a non-zero exit, usage text in the log, a missing final-step output — is the only check needed, and it costs nothing when the run is fine. |
 | Reading a `#`-suffixed subfile | Always read the master file for the step — both the snapshot and the halo catalog. It fans the subfiles in for you. Never enumerate, count or open them yourself. |
 | Moving fields the image never uses, or holding all `NP**3` rows before cutting the slab | The snapshot carries velocities, potential and IDs; the image needs x, y and z, and after the slab cut only x and y. Everything else converted, written, parsed or copied is work thrown away, and on `NP**3` rows that is where the stage's wall time goes — not in the arithmetic, which is trivial beside it. Move the selection as early as it will go: resolve those three positions from the `#` header, pass them to the reader as `usecols`, and cut each block as it arrives rather than assembling the table first — take `d = z - z_c`, wrap it with `d -= RL * numpy.round(d / RL)` for periodicity, keep the rows where `abs(d)` is within half the slab thickness, concatenate only those. Peak memory then follows the slab, not the particle count. Read in fixed blocks straight off the dump's standard output — `subprocess.Popen(..., stdout=subprocess.PIPE)` into `numpy.loadtxt(f, comments="#", usecols=..., dtype="float32", max_rows=N)`, or `pandas.read_csv(..., sep=r"\s+", comment="#", header=None, usecols=..., chunksize=N)` — so nothing lands on disk and printing overlaps parsing. Then `wait()` on the process and raise on a non-zero return code: a reader handed a broken pipe returns a short table and no error. Hand coordinates on as `.npy`, never as text. |
-| Starting the slice extraction before the halo's z-coordinate is known | The slab center comes from the analysis stage, so the snapshot read cannot begin until the catalog read has finished. Those two are the dependency; nothing else waits. |
+| Inventing parallelism because the goal permits it | The stages form one chain: the catalog cannot be read before the simulation writes it, the halo's z is not known until the catalog is read, the slab cannot be cut before that z is known, and the image needs the slab. A goal saying you *may* parallelize is permission, not a requirement, and here there is nothing to spread — do not manufacture it by splitting the snapshot across its subfiles or by starting a stage on incomplete input. The parallelism that matters is inside the simulation, across its MPI ranks. |
 | Using leftover `output/` or `analysis/` data from a previous run | That is not this run's result. Work only from the output this run produced. |
 | The deck is copied into the run directory but the files it points at are not | The deck names more relative paths than its own: `INPUT_BASE_NAME` (the CAMB transfer function) and `COSMOTOOLS_CONFIG` both resolve against the directory HACC runs in, and HACC fails without them. Copy or symlink each one from the sample-run tree into the matching relative location beside the deck, unmodified, before launching. |
 | The env file is not sourced in the same invocation as the executable, or the parameter file is given as a relative path from the wrong directory | Source the env file immediately before the executable in one combined invocation, and run from the directory the relative parameter path resolves against. Run the simulation exactly once per run. |
@@ -193,3 +198,8 @@ until this stage finishes.
   is the one all downstream work uses.
 - The density slice is the deliverable. A run that reports halo numbers but produces
   no image is incomplete.
+- Reporting which stage failed is not verification. When a goal says not to verify or
+  check anything after a completed run, that rules out re-reading the outputs to
+  confirm them, re-opening the image, re-parsing the catalog or adding a validation
+  stage — it does not rule out letting a failing stage raise with its own error. A
+  successful run ends by naming what it wrote and stopping.
