@@ -35,6 +35,7 @@ the executable in the same invocation — otherwise the run fails.
 exe=`/lcrc/project/PEDAL/HACC/HACC_go/improv.cpu/mpi/bin/hacc_tpm`
 envfile=`/lcrc/project/PEDAL/HACC/HACC_go/env/bashrc.improv.cpu`
 paramfile=`/home/jalemu/FULL-MAW/inputs/data/indat.params`
+output=`OUTPUT_BASE_NAME` from the deck, relative to the run directory
 gioprint=`/lcrc/project/PEDAL/HACC/HACC_go/improv.cpu/mpi/bin/GenericIOPrint`
 
 **HACC Path Explanations**
@@ -71,10 +72,14 @@ figure for the mapping.
 `FULL_ALIVE_DUMP` lists the steps at which particle snapshots are written. The final
 listed step is redshift 0 and is the one all downstream work uses.
 
-Every other physical value the analysis needs — box size `RL`, grid size `NG`,
-particles per side `NP`, the cosmology parameters, the FOF linking length and the SOD
-overdensity — is read from HACC's own config files. The sample run is downscaled, so
-values from a paper may not match it.
+Every other physical value the analysis needs — box size `RL`, particles per side
+`NP`, the cosmology parameters, the FOF linking length and the SOD overdensity — is
+read from HACC's own config files. The sample run is downscaled, so values from a
+paper may not match it.
+
+`NG` is the simulation's own force mesh. It is not an image resolution: the slice
+grid is derived from the particles in the slab, as the visualization section sets
+out. Report `NG` in the summary if you like, but never size the image from it.
 
 ---
 
@@ -85,7 +90,7 @@ HACC writes, per snapshot step:
 - *Particle snapshot* (`output/full_snapshots/step_<S>/m000p.full.mpicosmo.<S>`) —
   particle positions, velocities, gravitational potentials and IDs, distributed
   across the ranks. All particles share one mass, which is **not**
-  stored in the snapshot: derive it from `Omega_m`, `RL` and `NP` in the deck, as
+  stored in the snapshot: derive it from the deck's cosmology, `RL` and `NP`, as
   `mp = Omega_m * rho_crit0 * (RL / NP)**3` with `rho_crit0 = 2.77536627e11`
   (h^2 Msun/Mpc^3). There is no `OMEGA_M` key — build it from the ones there are,
   `Omega_m = OMEGA_CDM + DEUT / HUBBLE**2 + OMEGA_NU`.
@@ -190,8 +195,9 @@ until this stage finishes.
 
 - HACC is an existing, closed-source simulation — run it and read its results. Never
   rebuild, regenerate or reimplement its physics.
-- The input deck is user-controlled and must be used exactly as given. Do not modify
-  it; if a changed configuration is ever needed, write a separate copy.
+- The input deck is user-controlled. Never edit the shipped file. When a goal asks
+  for different values, copy it into the run directory and change only the keys that
+  goal names, leaving every other line byte-for-byte as it was.
 - Physical values belong to HACC's config files, not to a paper or to this skill.
 - The halo catalog HACC writes in-situ is the authority on what the halos are. Never
   hand-roll FOF or SOD halo finding.
