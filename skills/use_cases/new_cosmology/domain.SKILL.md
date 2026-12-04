@@ -119,11 +119,17 @@ HACC writes, per snapshot step:
   of them, and require the rows seen across every subfile to total `NP**3` before
   rendering — a subfile quietly skipped is a hole in the image, not an error.
 
-  Two details that bite here. A dump opens with several `#` lines before the column
-  header — the file and its row count, the physical extent, then lines of the form
-  `# x variables: x`. Those name a coordinate axis, not the columns, and a header test
-  loose enough to match one of them (`"x" in tokens` alone) latches onto the wrong
-  line; require all three of `x`, `y` and `z` as bare tokens on the same line. And the
+  Two details that bite here. The column header is buried in a block of `#` lines and
+  is neither the first of them nor the last. Ahead of it come the file and its row
+  count, the physical extent, and three lines of the form `# x variables: x` — those
+  name a coordinate axis, not the columns, and a header test loose enough to match one
+  of them (`"x" in tokens` alone) latches onto the wrong line, so require all three of
+  `x`, `y` and `z` as bare tokens on the same line. Behind it come a line of type tags
+  (`# (f32) (f32) ...`, the same token count as the header) and a per-rank row-count
+  line, both still commented. So the first data row is not the line after the header:
+  keep pulling lines until one does not begin with `#`, and remember that the line
+  which ends that loop is a data row to be kept, not discarded. The columns themselves
+  are `x y z vx vy vz phi id mask status`, positions first. And the
   subfiles do not hold equal shares — particles migrate between ranks as the
   simulation evolves, so one subfile can carry half again what an even split would
   give. Sum the rows each task actually saw; never infer a subfile's count by dividing
