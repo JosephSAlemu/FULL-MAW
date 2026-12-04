@@ -410,6 +410,16 @@ in the section it belongs to and nowhere else:
    fits none of the five. A new section is subject to every constraint above: it may not
    be about code, software engineering, or computer science beyond paths, inputs, and
    outputs.
+6. **Nothing tied to the size of this run.** The goal sets the scale -- the size of the
+   simulation, the ranks and threads it gets, how many instances run at once -- and the
+   skill file must stay correct at every other scale. So never write a rank count,
+   thread count, instance count, step number, particle count, resolution or file size
+   into the skill as a fixed fact of the workflow. Name the input file the value is read
+   from instead. Where an output depends on the size of the run (an image resolution, a
+   grid, a bin count, a chunk size), give the relationship it follows and what it is
+   derived from, never the number this run produced. Say "per instance" wherever a step
+   can run more than once at a time. An addition that is right for the run you just
+   executed and wrong one size up does not go in.
 
 ---
 

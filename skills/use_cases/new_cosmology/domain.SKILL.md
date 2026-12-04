@@ -108,12 +108,24 @@ until this stage finishes.
 # Visualization Output
 
 - `dm_density_slice.png` — the projected dark matter density field, and the final
-  output of the workflow. Particles within a slab **4 Mpc/h thick in z**, centered on
-  the most massive halo's z-coordinate and periodic in z, are projected into the
-  xy-plane over the **full box**. The projection is binned onto a **256x256 grid**,
-  and the value rendered is the **surface density — mass per unit area**, in
-  h^-1 Msun / (Mpc/h)^2, drawn on a logarithmic intensity scale with the most massive
-  halo's location marked.
+  output of the workflow. Particles within a slab of the thickness the goal gives,
+  centered on the most massive halo's z-coordinate and periodic in z, are projected
+  into the xy-plane over the **full box**. The value rendered is the **surface
+  density — mass per unit area**, in h^-1 Msun / (Mpc/h)^2, drawn on a logarithmic
+  intensity scale with the most massive halo's location marked.
+
+  **Grid resolution is derived from the run, never fixed.** Use a square grid of
+  `sqrt(N / n)` cells per side, where `N` is the number of particles actually
+  selected into the slab and `n` is the target mean particles per cell. Use `n = 1`
+  for the most detail the particles can support. This makes the grid follow the
+  simulation: a bigger or better-resolved run gets a finer image on its own, and no
+  resolution has to be written into this file or into the goal. Raising the cell
+  count past this point adds empty cells, not detail — the image is limited by the
+  particles in the slab, not by the grid.
+
+  Because the rendered quantity is mass per unit *area*, images from runs of
+  different sizes stay directly comparable even though their grids differ. Reporting
+  mass per cell instead would make every value depend on the grid.
 - `summary.txt` — human-readable summary: the config values used and the halo
   reported by the analysis stage.
 
