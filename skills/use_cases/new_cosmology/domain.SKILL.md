@@ -52,10 +52,12 @@ output: HACC writes under `OUTPUT_BASE_NAME` from the deck, a relative path reso
 against the directory the simulation runs in, so the snapshots land beneath the run
 directory and never under the read-only sample-run tree
 
-gioprint: prints a GenericIO file as text, reading across all of a file's shards for
-you. Both the halo catalog and the particle snapshot are read through it. The catalog
-holds one row per halo and is cheap either way; the snapshot holds NP^3 rows, and how
-those rows are consumed is what decides the workflow's wall time
+gioprint: prints a GenericIO file as text. Handed a step's master file it reads across
+all of that file's subfiles itself, on one core; handed a single `#`-suffixed subfile it
+prints that subfile alone. Both the halo catalog and the particle snapshot are read
+through it. The catalog holds one row per halo and is cheap either way; the snapshot
+holds NP^3 rows, and how those rows are consumed is what decides the workflow's wall
+time
 
 **HACC Variables**
 
@@ -94,7 +96,9 @@ HACC writes, per snapshot step:
   `mp = Omega_m * rho_crit0 * (RL / NP)**3` with `rho_crit0 = 2.77536627e11`
   (h^2 Msun/Mpc^3). There is no `OMEGA_M` key — build it from the ones there are,
   `Omega_m = OMEGA_CDM + DEUT / HUBBLE**2 + OMEGA_NU`.
-  Read the master file for the step; it fans the subfiles in for you. Its `#` header
+  Each step's snapshot is a master file beside one `#`-suffixed subfile per writing
+  rank, all in the step's directory (`m000p.full.mpicosmo.<step>` next to
+  `m000p.full.mpicosmo.<step>#0`, `#1`, and so on, one per rank). A dump's `#` header
   names the position columns plainly, `x`, `y` and `z`. The snapshot holds NP^3
   particles, so reading it is the workflow's hot spot and the rule is to move as
   little of it as possible:
@@ -103,6 +107,25 @@ HACC writes, per snapshot step:
   has no column selection, so the text dump is unavoidable — do not go looking for a
   direct GenericIO reader or try to build one. Pipe the dump's standard output straight
   into the parser and hand the surviving coordinates to the next stage as `.npy`.
+
+  One `gioprint` over the master file is one core formatting every row, and that single
+  serial dump is this workflow's scaling ceiling: the simulation spreads over every rank
+  it is given, the dump does not, so doubling `NP` multiplies the post-simulation wall
+  time by eight no matter how many nodes are allocated. Dump the subfiles instead — one
+  `gioprint` per `#`-suffixed subfile, each its own task, cutting its own slab — and the
+  one core becomes as many as the stage is given. The subfiles partition the particles,
+  so the slabs concatenate with no overlap and no ordering requirement. Resolve the
+  column indices from the `#` header of each dump separately rather than once for all
+  of them, and require the rows seen across every subfile to total `NP**3` before
+  rendering — a subfile quietly skipped is a hole in the image, not an error.
+
+  Size the concurrency from the right number. These tasks are ordinary single-process
+  work, not MPI launches, so they run on the one node hosting the Parsl workers — the
+  allocation's other nodes are reachable only through a launcher inside a `@bash_app`,
+  and this stage has none. The ceiling is therefore that node's core count, not the
+  node count: set `max_workers_per_node` to the number of subfiles, capped at the cores
+  of a node. Leaving it at `1` turns the fan-out straight back into the serial dump it
+  was meant to replace.
 - *Halo catalog* (`analysis/haloproperties/step_<S>/m000p-<S>.haloproperties`) —
   the in-situ CosmoTools halo catalog. Particles are linked into FOF halos using the
   linking length in the CosmoTools config, each FOF halo is centered on its
@@ -179,9 +202,11 @@ until this stage finishes.
 | "Most massive halo" by FOF mass picks the wrong halo, or the whole catalog is held to find it | Select by SOD mass, excluding entries flagged invalid (`sod_halo_count == -101`). Only one row survives this stage, so scan the catalog once holding the running best and the counters; building a list of every row and then an array of every row keeps two full copies of a table that is immediately discarded. |
 | A column name used directly as an array index (`IndexError: only integers, slices ... are valid indices`) | Every column goes through the name-to-index map built from the `#` header — `sod_halo_mass`, `sod_halo_count`, `sod_halo_radius` and the center coordinates alike. Raise if a name is missing rather than guessing its position. R_Delta is the column named `sod_halo_radius`; there is no column called `R_Delta` or `R_200c`. |
 | Adding a stage that checks something before the simulation | Preparing the simulation's inputs beforehand is required — copying the deck, placing the files it points at, making the run directory. Checking is not. Never run `mpirun` across the nodes to count cores or sockets, never `pgrep` them for a running `hacc_tpm`, never make a trial launch to see whether the mapping takes, and do not add a stage to re-derive the layout. The node count and ranks come from the goal, the threads from the deck, and `PE` is arithmetic done once while building the launch line. The simulation's own failure — a non-zero exit, usage text in the log, a missing final-step output — is the only check there is. |
-| Reading a `#`-suffixed subfile | Always read the master file for the step — both the snapshot and the halo catalog. It fans the subfiles in for you. Never enumerate, count or open them yourself. |
+| Dumping the whole snapshot through one `gioprint` on the master file | That is a single core formatting `NP**3` rows while the rest of the allocation sits idle, and it is the ceiling on what this workflow can scale to — the simulation spreads across every rank, the dump does not. Enumerate the step's `#`-suffixed subfiles and give each one its own concurrent dump-and-cut task instead, raising `max_workers_per_node` to match (these are single-process tasks, so they share the one node hosting the workers and the cap is its core count, not the node count). Raise if the step directory holds no subfiles rather than quietly falling back to the master. Sum the rows every task saw and require the total to equal `NP**3` before rendering. The halo catalog is one row per halo and nothing like the same cost — read that through its master file and leave it alone. |
 | Moving fields the image never uses, or holding all `NP**3` rows before cutting the slab | The snapshot carries velocities, potential and IDs; the image needs x, y and z, and after the slab cut only x and y. Everything else converted, written, parsed or copied is work thrown away, and on `NP**3` rows that is where the stage's wall time goes — not in the arithmetic, which is trivial beside it. Move the selection as early as it will go: resolve those three positions from the `#` header, pass them to the reader as `usecols`, and cut each block as it arrives rather than assembling the table first — take `d = z - z_c`, wrap it with `d -= RL * numpy.round(d / RL)` for periodicity, keep the rows where `abs(d)` is within half the slab thickness, concatenate only those. Peak memory then follows the slab, not the particle count. Read in fixed blocks straight off the dump's standard output — `subprocess.Popen(..., stdout=subprocess.PIPE)` into `numpy.loadtxt(f, comments="#", usecols=..., dtype="float32", max_rows=N)`, or `pandas.read_csv(..., sep=r"\s+", comment="#", header=None, usecols=..., chunksize=N)` — so nothing lands on disk and printing overlaps parsing. Reading the header is a step of its own: `comments="#"` makes the reader skip it, so the indices cannot come from the reader that needs them. Pull lines off the stream yourself until the `#` header appears, take the three indices from it, and note that doing so also consumes the first data row — handle that row separately rather than dropping it. Then `wait()` on the process and raise on a non-zero return code: a reader handed a broken pipe returns a short table and no error. Hand coordinates on as `.npy`, never as text. |
-| Inventing parallelism because the goal permits it | The stages form one chain: the catalog cannot be read before the simulation writes it, the halo's z is not known until the catalog is read, the slab cannot be cut before that z is known, and the image needs the slab. A goal saying you *may* parallelize is permission, not a requirement, and here there is nothing to spread — do not manufacture it by splitting the snapshot across its subfiles or by starting a stage on incomplete input. The parallelism that matters is inside the simulation, across its MPI ranks. |
+| Inventing parallelism because the goal permits it | The stages form one chain: the catalog cannot be read before the simulation writes it, the halo's z is not known until the catalog is read, the slab cannot be cut before that z is known, and the image needs the slab. That order is fixed — never start a stage on partial input to overlap it with the one before. The parallelism that is real lives inside two stages and nowhere else: across the MPI ranks of the simulation, and across the snapshot's subfiles in the slab cut, where dumps of disjoint subfiles genuinely do run at the same time. Spread those two; invent nothing further. |
+| Draining a dump's standard output first and reading its standard error afterwards | Both on pipes, this deadlocks the moment the dump writes more to stderr than the pipe buffer holds: the writer blocks on stderr, stops producing stdout, and the reader waits forever on a stream that will never end. Nothing times out and nothing is logged — the stage just hangs until the allocation's walltime kills it, which looks exactly like a slow simulation. Send stderr to a file and read the file after `wait()`, or fold it into stdout; never leave it on a second pipe to be read second. |
+| A command string that chains its setup with `&&` and then starts the launcher after a `;` | The `;` ends the chain, so the launcher still runs when the `cd`, a module load or the env file failed before it. HACC then starts in the wrong directory, where the deck's relative `INPUT_BASE_NAME` and `COSMOTOOLS_CONFIG` resolve to nothing, and the error that surfaces is about missing inputs rather than the step that actually broke. Join everything up to and including the launcher with `&&`, or put `set -e` ahead of the chain, so the stage dies where it failed. |
 | The files the deck points at are missing from the run directory | The deck names relative paths besides its own: `INPUT_BASE_NAME` (the CAMB transfer function) and `COSMOTOOLS_CONFIG`. These resolve against HACC's working directory — the directory you launch it from — and **not** against the directory the deck itself sits in, which matters when the goal forbids copying the deck and you pass its original path. Copy or symlink each one, unmodified, from the sample-run tree into the matching relative location under the run directory before launching. HACC fails without them. |
 | The env file is not sourced in the same invocation as the executable, or the parameter file is given as a relative path from the wrong directory | Source the env file immediately before the executable in one combined invocation. Launch from the run directory — that is what the deck's relative paths and its `OUTPUT_BASE_NAME` resolve against — and give the deck itself by absolute path, so the two never have to agree. Run the simulation exactly once per execution. |
 | Re-running the simulation to reach a snapshot this same execution already produced | Inside one execution the producer runs exactly once and every later stage consumes what it wrote; never re-invoke it to recover from a failure downstream of it. Across executions the opposite holds: a previous run's `output/` and `analysis/` are never reused, whatever their timestamps say, so clearing them before the producer runs is correct and the simulation runs again. |
