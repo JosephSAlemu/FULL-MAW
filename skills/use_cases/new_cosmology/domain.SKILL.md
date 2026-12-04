@@ -36,6 +36,8 @@ exe=`/lcrc/project/PEDAL/HACC/HACC_go/improv.cpu/mpi/bin/hacc_tpm`
 envfile=`/lcrc/project/PEDAL/HACC/HACC_go/env/bashrc.improv.cpu`
 paramfile=`/home/jalemu/FULL-MAW/data/indat.params`
 output=`/lcrc/project/PEDAL/HACC/SampleRun_go/params/output/__TYPE__/__STEP__/m000p`
+gioprint=`/lcrc/project/PEDAL/HACC/HACC_go/improv.cpu/mpi/bin/GenericIOPrint`
+gio2cosmo=`/lcrc/project/PEDAL/HACC/HACC_go/improv.cpu/mpi/bin/GenericIO2Cosmo`
 
 **HACC Path Explanations**
 
@@ -46,6 +48,15 @@ envfile: the file of environment variables that must be loaded before using HACC
 paramfile: the file that is run with the HACC executable. Never modify it
 
 output: a path prefix for all output files; where all the output files are for HACC
+
+gioprint: prints a GenericIO file as text. Use it for the halo catalog, which is
+small. Printing the full particle snapshot this way costs more wall time than the
+simulation itself
+
+gio2cosmo: converts a GenericIO file to the flat binary Cosmo format, read in one
+`numpy.fromfile`. Prefer it over text for the particle snapshot. Derive the record
+layout from the output size divided by `NP**3` and from the binary's own usage
+output; never assume a fixed field order or width
 
 **HACC Variables**
 
@@ -75,6 +86,11 @@ HACC writes, per snapshot step:
   stored in the snapshot: derive it from `Omega_m`, `RL` and `NP` in the deck, as
   `mp = Omega_m * rho_crit0 * (RL / NP)**3` with `rho_crit0 = 2.77536627e11`
   (h^2 Msun/Mpc^3).
+  The snapshot holds NP^3 particles, so how it is read decides the workflow's
+  wall time: printing it as text and parsing that text costs more wall time than
+  the simulation that produced it. Convert it to binary with `gio2cosmo` and read
+  that with one `numpy.fromfile`, confirming the record layout from the file size
+  rather than assuming one. Reserve the text path for the halo catalog.
 - *Halo catalog* (`analysis/haloproperties/step_<S>/m000p-<S>.haloproperties`) —
   the in-situ CosmoTools halo catalog. Particles are linked into FOF halos using the
   linking length in the CosmoTools config, each FOF halo is centered on its
@@ -140,7 +156,7 @@ until this stage finishes.
 | Pointing the catalog reader at a per-rank shard (`#0`, `#1`, ...) | Use the single master halo-properties file for the step. |
 | Starting the slice extraction before the halo's z-coordinate is known | The slab center comes from the analysis stage. Within a stage, parallelize freely — reading snapshot subfiles, for instance — but not across this dependency. |
 | Parsing every particle in Python to keep the few percent that land in the slab | A 4 Mpc/h slab of a 128 Mpc/h box keeps about 3% of the rows, so almost all of the parsing is wasted. Filter the dumped text with `awk` before any Python reads it, printing only the x and y columns: take the column indices from the `#` header in the same program (`sub(/^#[ \t]*/,"",L); n=split(L,a," ")`), then per row apply the periodic z test — `d=$iz-zc; if(d<-RL/2)d+=RL; else if(d>RL/2)d-=RL` — and print `$ix, $iy` when `d` is within half the slab thickness. Python then reads a two-column file of tens of thousands of rows instead of millions. This needs the halo's z, so it runs after the halo stage rather than beside it. |
-| `np.loadtxt`, or a hand-written `for line in f` loop, over the full particle dump | Both are per-row Python and cost minutes at NP=128 — more wall time than the simulation itself. `pandas` is already installed; use its C parser: `pandas.read_csv(path, sep=r"\s+", comment="#", header=None, usecols=[ix, iy], dtype="float32").to_numpy()`, with the indices taken from the `#` header. It is roughly an order of magnitude faster than `np.loadtxt` on the same file. With the `awk` pre-filter above the read becomes negligible; use it on its own wherever the full table genuinely is needed. |
+| `np.loadtxt`, or a hand-written `for line in f` loop, over the full particle dump | First, do not dump the particle snapshot as text at all — `gio2cosmo` gives binary that `numpy.fromfile` reads whole. Where text is genuinely unavoidable, both of these are per-row Python and cost minutes at NP=128 — more wall time than the simulation itself. `pandas` is already installed; use its C parser: `pandas.read_csv(path, sep=r"\s+", comment="#", header=None, usecols=[ix, iy], dtype="float32").to_numpy()`, with the indices taken from the `#` header. It is roughly an order of magnitude faster than `np.loadtxt` on the same file. With the `awk` pre-filter above the read becomes negligible; use it on its own wherever the full table genuinely is needed. |
 | Using leftover `output/` or `analysis/` data from a previous run | That is not this run's result. Work only from the output this run produced. |
 | The env file is not sourced in the same invocation as the executable, or the parameter file is given as a relative path from the wrong directory | Source the env file immediately before the executable in one combined invocation, and run from the directory the relative parameter path resolves against. Run the simulation exactly once per run. |
 | The image or summary is missing after a run that reported success | The analysis or rendering stage failed after the simulation succeeded — read its log rather than assuming the simulation failed. |
