@@ -148,6 +148,7 @@ until this stage finishes.
 | The env file is not sourced in the same invocation as the executable, or the parameter file is given as a relative path from the wrong directory | Source the env file immediately before the executable in one combined invocation, and run from the directory the relative parameter path resolves against. Run the simulation exactly once per run. |
 | The image or summary is missing after a run that reported success | The analysis or rendering stage failed after the simulation succeeded — read its log rather than assuming the simulation failed. |
 | Re-running the simulation to fix an analysis or rendering bug | The simulation's output already exists. Fix and re-run only the stage that failed. |
+| Launching `hacc_tpm` with the deck path and nothing else | Launch it with the deck path followed by the same positional arguments and flags used on the `hacc_tpm` launch line in `/lcrc/project/PEDAL/HACC/SampleRun_go/subme.pbs`; read that file, but do not submit or modify it. Given only the deck path, HACC prints its usage message and exits, so treat usage text in the HACC log as a failure. |
 
 ---
 

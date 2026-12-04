@@ -149,18 +149,6 @@ analysis tools each task uses, whether input data is provided or generated, the
 key parameters (size, steps, resolution, ranks), the expected outputs and how you
 would know it worked, and the environment and scale.
 
-Wrap `--goal` in **straight** double quotes (`"`). Curly quotes (`“ ”`) — what
-word processors and chat windows produce — are not quotes to the shell. A
-curly-quoted goal is word-split before Python sees it; the script stitches it
-back together, but if the goal also contains `(`, `)`, `$`, `` ` `` or `!`, the
-shell parses those as syntax and dies first:
-
-```
-syntax error near unexpected token `('
-```
-
-No code can catch that one — retype the quotes as `"`.
-
 ---
 
 ## Setup
@@ -277,7 +265,7 @@ python academy_agents.py --combination d --env local \
 | `--list-domains` | — | — | Print the available domains and exit |
 | `--paper` | *(prompted)* | 1-based index into `inputs/literature/` | Only used for `--combination a`/`b` |
 | `--image` | *(prompted)* | a path, or a name in `inputs/images/` | Only used for `--combination a`/`c` |
-| `--goal` | *(prompted)* | free text | The workflow to reproduce. Wrap it in **straight** double quotes (`"`) |
+| `--goal` | *(prompted)* | free text | The workflow to reproduce |
 | `--condition` | `B` | `A` no skills · `B` full · `C` single-agent | Ablation condition |
 | `--trial` | `1` | int | Distinguishes repeated runs of the same configuration |
 | `--nodes` | `0` | int | `--env multi-node` only. Sets `select=` and nothing else. Nodes the explorer's MPI application runs across; the allocation is exactly this wide. Omitted (or `0`) means one node, `select=1` |
