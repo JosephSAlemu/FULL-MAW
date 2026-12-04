@@ -3,6 +3,7 @@ name: use_cases/<folder_name>/domain
 description: >
   Overview of the entire workflow
 ---
+<!-- DISCLAIMER! THIS FILE SHOULD ONLY CONTAIN DOMAIN INFORMATION AND INFO ON LOADING MODULES AND FILE PATHS. ANY INFORMATION RELATED TO SPECIFIC RUN SIZES, INTERNAL IMPLEMENTATIONS OF THE MAW SYSTEM, OR ARCHITECTURE SHOULD NOT BE HERE AND SHOULD INSTEAD BE IN THE OTHER RESPECTIVE FILES (agent had an issue generating parsl? go to parsl skill). FOR TECHNICAL ERRORS SPECIFIC TO THE GENERATED FILES BY THE EXPLORER SHOULD ONLY BE IN THE COMMON PITFALLS SECTION.  -->
 
 # <folder_name> — Domain Skill
 
@@ -40,7 +41,7 @@ Output files of the last step and what they are.
 |---|---|
 
 
-^ Here you can add pitfalls and solutions if an agent makes an error or have the explorer automatically do it.
+^ Here you can add pitfalls and solutions if an agent makes a technical error or have the explorer automatically do it.
 
 ---
 
