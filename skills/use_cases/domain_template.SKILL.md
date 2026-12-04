@@ -3,28 +3,9 @@ name: use_cases/<folder_name>/domain
 description: >
   Overview of the entire workflow
 ---
+<!-- DISCLAIMER! THIS FILE SHOULD ONLY CONTAIN DOMAIN INFORMATION AND INFO ON LOADING MODULES AND FILE PATHS. ANY INFORMATION RELATED TO SPECIFIC RUN SIZES, INTERNAL IMPLEMENTATIONS OF THE MAW SYSTEM, OR ARCHITECTURE SHOULD NOT BE HERE AND SHOULD INSTEAD BE IN THE OTHER RESPECTIVE FILES (agent had an issue generating parsl? go to parsl skill). FOR TECHNICAL ERRORS SPECIFIC TO THE GENERATED FILES BY THE EXPLORER SHOULD ONLY BE IN THE COMMON PITFALLS SECTION.  -->
 
 # <folder_name> — Domain Skill
-
-^ Keep every section below independent of the run's scale. This applies to the whole
-^ file and to every later edit of it, whether a person or an agent makes it.
-^
-^ The goal sets the scale of a run -- how big the simulation is, how many ranks and
-^ threads it gets, how many instances run at once. The skill file describes the
-^ workflow, which does not change when those numbers do. A skill file with a run's
-^ size written into it gives good results at that one size and quietly worse results
-^ at every other.
-^
-^ So write each section specific enough to run the workflow correctly, and general
-^ enough to stay correct when the run grows or shrinks:
-^   - Name the input file that holds a setting, not the value you last saw in it.
-^   - Where an output depends on the size of the run (an image resolution, a grid, a
-^     bin count, a chunk size), give the relationship it follows and what it is
-^     derived from, not the number it came out to.
-^   - Say "per instance" wherever a step may run more than once concurrently.
-^   - Never write a rank count, thread count, instance count, step number, particle
-^     count or file size as a fixed fact of the workflow. Those come from the goal
-^     and from the input files.
 
 # Tools
 
@@ -60,7 +41,7 @@ Output files of the last step and what they are.
 |---|---|
 
 
-^ Here you can add pitfalls and solutions if an agent makes an error or have the explorer automatically do it.
+^ Here you can add pitfalls and solutions if an agent makes a technical error or have the explorer automatically do it.
 
 ---
 
