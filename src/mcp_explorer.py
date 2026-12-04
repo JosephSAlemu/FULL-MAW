@@ -1479,9 +1479,11 @@ async def _explorer_async(state: dict, engine: str) -> dict:
                     elif has_error:
                         tool_succeeded = False
                         display_status = f"error: {parsed['error'][:80]}"
-                    elif status_val in ("completed", "success", "written", "cleaned up"):
-                        # "written" from write_file/write_xml, "completed" from
-                        # a run_workflow that exited 0. Warnings surface below.
+                    elif status_val in ("completed", "success", "written", "edited",
+                                        "cleaned up"):
+                        # "written" from write_file/write_xml, "edited" from
+                        # edit_file, "completed" from a run_workflow that exited
+                        # 0. Warnings surface below.
                         tool_succeeded = True
                         display_status = status_val
                         if parsed.get("warnings"):
