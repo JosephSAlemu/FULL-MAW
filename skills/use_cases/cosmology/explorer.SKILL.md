@@ -230,6 +230,10 @@ assume.
 
 Render with matplotlib (`LogNorm`, `imshow`, mark the halo center), save as PNG —
 this is a final human-facing artifact, plain `.png` is correct (no ADIOS2 needed here).
+Dark panel, light frame: the image area runs black at the low end up to bright at the
+high end, while the surrounding figure keeps matplotlib's default light background and
+dark text. Give the colormap an explicit "bad" colour at its low end so empty cells
+stay part of the dark panel instead of showing the white figure through.
 
 ---
 
