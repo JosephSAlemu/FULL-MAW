@@ -26,10 +26,6 @@ HACC is a command-line MPI program. It runs on the number of ranks given in the 
 with the threads per rank given in the input deck. The env file must be sourced before
 the executable in the same invocation — otherwise the run fails.
 
-**GenericIO** - HACC's own file format. Both the particle snapshots and the halo
-catalogs are written in it, and both are read back with HACC's own GenericIO reader
-rather than a hand-written parser.
-
 ---
 
 # HACC Inputs
@@ -137,7 +133,7 @@ until this stage finishes.
 |---|---|
 | Running the simulation with one thread per rank | The deck's `CHAINING_MESH_THREADS` is the thread count, and every rank gets that many. The run still completes at one thread, so nothing flags this on its own. |
 | Reporting ranks only, and calling the threading confirmed | Confirm both: the rank count the goal asked for, and the threads per rank the deck asked for. |
-| `pygio` import fails (`No module named 'pygio._version'`) | Expected — it is not built. Use HACC's GenericIO reader; do not build or install pygio. |
+| `pygio` import fails (`No module named 'pygio._version'`) | Expected — it is not built. Use `GenericIOPrint` instead; do not build or install pygio. |
 | No "mass" column in the snapshot | Mass is not stored per particle — derive it from `Omega_m`, `RL` and `NP`. |
 | "Most massive halo" by FOF mass picks the wrong halo | Select by SOD mass, excluding entries flagged invalid (`sod_halo_count == -101`). |
 | A column name used directly as an array index (`IndexError: only integers, slices ... are valid indices`) | Every column goes through the name-to-index map built from the `#` header — `sod_halo_mass`, `sod_halo_count`, `sod_halo_radius` and the center coordinates alike. Raise if a name is missing rather than guessing its position. R_Delta is the column named `sod_halo_radius`; there is no column called `R_Delta` or `R_200c`. |
